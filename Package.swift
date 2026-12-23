@@ -3,16 +3,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "NetMenu",
+    name: "Beacon",
     platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(
-            name: "NetMenu"
+            name: "Beacon"
         ),
         .testTarget(
-            name: "NetMenuTests",
-            dependencies: ["NetMenu"],
-            path: "Tests/NetMenuTests"
+            name: "BeaconTests",
+            dependencies: ["Beacon"],
+            path: "Tests/BeaconTests"
         ),
     ]
 )

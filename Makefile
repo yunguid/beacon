@@ -8,13 +8,13 @@ MACOS_SDK ?= $(shell xcrun --sdk macosx --show-sdk-path)
 SIGN_ID ?= -
 MIN_OS ?= 14.0
 ARCHS ?= arm64 x86_64
-NOTARY_PROFILE ?= netmenu-notary
+NOTARY_PROFILE ?= beacon-notary
 
 PLIST := Resources/Info.plist
 VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $(PLIST))
 BUILD := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' $(PLIST))
 DIST_DIR := dist
-DIST_ZIP := $(DIST_DIR)/NetMenu-$(VERSION).zip
+DIST_ZIP := $(DIST_DIR)/Beacon-$(VERSION).zip
 ICON := Resources/AppIcon.icns
 
 .PHONY: build check test test-build app run dist notarize icon clean FORCE
@@ -33,8 +33,8 @@ TEST_FLAGS := $(if $(wildcard $(TESTING_FW)/Testing.framework),\
 	$(if $(wildcard $(TESTING_PLUGINS)/libTestingMacros.dylib),\
 	-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS)))
 
-SOURCES := $(shell find Sources/NetMenu -type f -name '*.swift' | sort)
-ARCH_BINS = $(foreach a,$(ARCHS),build/NetMenu-$(a))
+SOURCES := $(shell find Sources/Beacon -type f -name '*.swift' | sort)
+ARCH_BINS = $(foreach a,$(ARCHS),build/Beacon-$(a))
 ARCH_CONFIGS = $(foreach a,$(ARCHS),build/objects/$(a)/config.json)
 RUN_IF_STALE = python3 scripts/run-if-stale.py $@ $(filter-out FORCE,$^) --
 
@@ -46,9 +46,9 @@ $(ARCH_CONFIGS): build/objects/%/config.json: FORCE scripts/prepare-swift-build.
 	@python3 scripts/prepare-swift-build.py --cache $(@D) --compiler "$(SWIFTC)" \
 		--sdk "$(MACOS_SDK)" --target "$*-apple-macos$(MIN_OS)" --jobs $(SWIFT_JOBS) -- $(SWIFT_FLAGS)
 
-build/NetMenu-%: $(SOURCES) build/objects/%/config.json Makefile scripts/prepare-swift-build.py scripts/run-if-stale.py FORCE
+build/Beacon-%: $(SOURCES) build/objects/%/config.json Makefile scripts/prepare-swift-build.py scripts/run-if-stale.py FORCE
 	@$(RUN_IF_STALE) $(SWIFTC) $(SWIFT_FLAGS) -incremental -enable-batch-mode -j $(SWIFT_JOBS) \
-		-module-name NetMenu -sdk "$(MACOS_SDK)" -target $*-apple-macos$(MIN_OS) \
+		-module-name Beacon -sdk "$(MACOS_SDK)" -target $*-apple-macos$(MIN_OS) \
 		-output-file-map build/objects/$*/output-file-map.json $(SOURCES) -o $@
 
 # Switching ARCHS must rebuild the fat binary even when its inputs are older.
@@ -57,15 +57,15 @@ build/architectures: FORCE
 	@printf '%s\n' "$(ARCHS)" > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
-build/NetMenu: $(ARCH_BINS) build/architectures scripts/run-if-stale.py FORCE
+build/Beacon: $(ARCH_BINS) build/architectures scripts/run-if-stale.py FORCE
 	@$(RUN_IF_STALE) lipo -create -output $@ $(ARCH_BINS)
 
-build: build/NetMenu
+build: build/Beacon
 
-check: build/NetMenu
-	./build/NetMenu --sample > /tmp/netmenu_check.txt
-	cat /tmp/netmenu_check.txt
-	tail -n 1 /tmp/netmenu_check.txt | /usr/bin/env python3 -m json.tool > /dev/null
+check: build/Beacon
+	./build/Beacon --sample > /tmp/beacon_check.txt
+	cat /tmp/beacon_check.txt
+	tail -n 1 /tmp/beacon_check.txt | /usr/bin/env python3 -m json.tool > /dev/null
 
 test-build:
 	python3 -B -m unittest discover -s scripts/tests -v
@@ -92,17 +92,17 @@ $(ICON): scripts/generate-icon.swift
 
 icon: $(ICON)
 
-BUNDLE_BINARY := NetMenu.app/Contents/MacOS/NetMenu
-BUNDLE_PLIST := NetMenu.app/Contents/Info.plist
-BUNDLE_ICON := NetMenu.app/Contents/Resources/AppIcon.icns
-BUNDLE_SIGNATURE := NetMenu.app/Contents/_CodeSignature/CodeResources
+BUNDLE_BINARY := Beacon.app/Contents/MacOS/Beacon
+BUNDLE_PLIST := Beacon.app/Contents/Info.plist
+BUNDLE_ICON := Beacon.app/Contents/Resources/AppIcon.icns
+BUNDLE_SIGNATURE := Beacon.app/Contents/_CodeSignature/CodeResources
 
 build/sign-identity: FORCE
 	@mkdir -p build
 	@printf '%s\n' "$(SIGN_ID)" > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
-$(BUNDLE_BINARY): build/NetMenu scripts/run-if-stale.py FORCE
+$(BUNDLE_BINARY): build/Beacon scripts/run-if-stale.py FORCE
 	@$(RUN_IF_STALE) sh -ec 'mkdir -p $(@D); cp $< $@.tmp; mv $@.tmp $@'
 
 $(BUNDLE_PLIST): $(PLIST) scripts/run-if-stale.py FORCE
@@ -113,29 +113,29 @@ $(BUNDLE_ICON): $(ICON) scripts/run-if-stale.py FORCE
 
 $(BUNDLE_SIGNATURE): $(BUNDLE_BINARY) $(BUNDLE_PLIST) $(BUNDLE_ICON) build/sign-identity Makefile scripts/run-if-stale.py FORCE
 	@$(RUN_IF_STALE) sh -ec 'if [ "$(SIGN_ID)" = "-" ]; then \
-		codesign --force --sign - NetMenu.app; \
+		codesign --force --sign - Beacon.app; \
 	else \
-		codesign --force --options runtime --timestamp --sign "$(SIGN_ID)" NetMenu.app; \
+		codesign --force --options runtime --timestamp --sign "$(SIGN_ID)" Beacon.app; \
 	fi; touch $@'
 
 app: $(BUNDLE_SIGNATURE)
 
 run: app
-	open NetMenu.app
+	open Beacon.app
 
 dist: app
 	mkdir -p $(DIST_DIR)
 	rm -f $(DIST_ZIP)
-	ditto -c -k --keepParent --norsrc --noextattr --noqtn NetMenu.app $(DIST_ZIP)
+	ditto -c -k --keepParent --norsrc --noextattr --noqtn Beacon.app $(DIST_ZIP)
 	@echo "version $(VERSION) (build $(BUILD))"
 	shasum -a 256 $(DIST_ZIP)
 
 notarize: dist
 	xcrun notarytool submit $(DIST_ZIP) --keychain-profile "$(NOTARY_PROFILE)" --wait
-	xcrun stapler staple NetMenu.app
+	xcrun stapler staple Beacon.app
 	rm -f $(DIST_ZIP)
-	ditto -c -k --keepParent --norsrc --noextattr --noqtn NetMenu.app $(DIST_ZIP)
+	ditto -c -k --keepParent --norsrc --noextattr --noqtn Beacon.app $(DIST_ZIP)
 	shasum -a 256 $(DIST_ZIP)
 
 clean:
-	rm -rf build .build NetMenu.app $(DIST_DIR)
+	rm -rf build .build Beacon.app $(DIST_DIR)

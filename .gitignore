@@ -2,8 +2,9 @@ build/
 .build/
 .swiftpm/
 dist/
-NetMenu.app/
+Beacon.app/
 Resources/AppIcon.iconset/
 Resources/AppIcon-1024.png
 *.swp
 .DS_Store
+__pycache__/

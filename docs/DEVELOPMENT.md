@@ -5,23 +5,23 @@
 Requires macOS 14 or later, Python 3 (for the build-cache helper), and the Xcode Command Line Tools (`xcode-select --install`). The full Xcode app is optional. Tests use Swift Testing, so install a toolchain that includes it (Swift 6 or later); `Package.swift` declares Swift tools version 5.9 but does not supply the Testing library.
 
 ```bash
-git clone https://github.com/SokolskyNikita/mac-net-monitor-toolbar.git
+git clone https://github.com/yunguid/beacon.git
 cd mac-net-monitor-toolbar
 make run
 ```
 
 | Command | What it does |
 | --- | --- |
-| `make build` | Incrementally build the optimized universal binary to `build/NetMenu` |
-| `make app` | Build and update `NetMenu.app`; copy changed files and sign only when needed (ad hoc unless `SIGN_ID` is set) |
+| `make build` | Incrementally build the optimized universal binary to `build/Beacon` |
+| `make app` | Build and update `Beacon.app`; copy changed files and sign only when needed (ad hoc unless `SIGN_ID` is set) |
 | `make run` | `make app`, then open it |
 | `make test` | Run the Swift Testing suites, including local socket and process integration tests |
 | `make test-build` | Test compiler-cache invalidation and build/sign a tiny Swift fixture to check the Makefile |
-| `make check` | Build, run `./build/NetMenu --sample`, print its output and validate its final JSON line with Python 3 |
-| `make dist` | Build and sign the app, then package `dist/NetMenu-<version>.zip` and print its SHA-256 |
+| `make check` | Build, run `./build/Beacon --sample`, print its output and validate its final JSON line with Python 3 |
+| `make dist` | Build and sign the app, then package `dist/Beacon-<version>.zip` and print its SHA-256 |
 | `make notarize` | Package, submit for notarization, staple the app and rebuild the zip; requires a signing identity and stored notary credentials |
 | `make icon` | Generate `Resources/AppIcon.icns` from the icon script when needed |
-| `make clean` | Remove `build/`, `.build/`, `NetMenu.app/` and `dist/` |
+| `make clean` | Remove `build/`, `.build/`, `Beacon.app/` and `dist/` |
 
 The default build targets both `arm64` and `x86_64`, with macOS 14.0 as the deployment target. `ARCHS`, `MIN_OS`, `SWIFT_FLAGS`, `SWIFT_TEST_FLAGS`, `SWIFTC`, `SWIFT_JOBS`, `MACOS_SDK` and `SIGN_ID` can be overridden on the make command line. `make check` performs real internet probes; it is separate from the test suite.
 
@@ -42,25 +42,25 @@ An unchanged build skips compilation entirely, and a one-file edit rebuilds only
 The app binary has four modes that run without the menu bar UI:
 
 ```bash
-NetMenu.app/Contents/MacOS/NetMenu --sample
+Beacon.app/Contents/MacOS/Beacon --sample
 ```
 
 Runs one probe cycle and prints a summary line, a `probe:` detail line and a sample JSON object. It skips router probes and CoreWLAN reads, and does not request Location or Local Network permission. It may still obtain an already-readable Wi-Fi name through system helpers; BSSID and radio details are omitted. This one-shot mode does not build a rolling health history or include the GUI's full diagnostic snapshot.
 
 ```bash
-NetMenu.app/Contents/MacOS/NetMenu --speedtest
+Beacon.app/Contents/MacOS/Beacon --speedtest
 ```
 
 Runs the same transfer engine as the menu and prints progress and the full result. Add `--low-data` to use the 8 MB budget. Unlike the GUI, this mode does not automatically detect a metered network or enforce menu cooldowns.
 
 ```bash
-NetMenu.app/Contents/MacOS/NetMenu --local-sample
+Beacon.app/Contents/MacOS/Beacon --local-sample
 ```
 
 Discovers the physical IPv4 or IPv6 router, including behind a VPN, and prints twenty local probes at three-second intervals plus their health score, loss, jitter and median latency. Uses the same protocol fallback selection as the menu and names the active protocol. Requires Local Network access. Discards the result if the router changed during the run.
 
 ```bash
-NetMenu.app/Contents/MacOS/NetMenu --local-probe
+Beacon.app/Contents/MacOS/Beacon --local-probe
 ```
 
 Tries ICMP, nonrecursive DNS, TCP 443/80 and IPv4 DHCP INFORM once each against the physical router. Prints response times, timeouts, and unavailable reasons. No lease is renewed or configuration applied. This diagnostic intentionally checks all protocols even if ICMP works; normal monitoring uses the selected protocol with occasional background trials of higher-priority methods.
@@ -72,26 +72,26 @@ CLI results are printed to standard output; these modes do not append sample or 
 ## Project layout
 
 ```text
-Sources/NetMenu/
+Sources/Beacon/
   App/          App lifecycle and entry point
   Monitoring/   Probe scheduling, ICMP/HTTPS, router protocols, health, network identity,
                 bandwidth/app attribution, connection snapshots and speed tests
+  Shared/       Types that the sampler, history, fault finder, alerts and UI agree on
   Support/      Configuration, shared constants, process helpers, logs and watchdog
   UI/           Menu bar rendering
 Resources/      App metadata and icon
 Tests/          Swift Testing suites
-docs/           User and developer documentation, screenshots
-scripts/        Incremental build helpers/tests, icon generation and Homebrew release helpers
-Casks/          Homebrew cask
+docs/           User and developer documentation
+scripts/        Incremental build helpers/tests and icon generation
 ```
 
-The Makefile and Swift package pick up any Swift file under `Sources/NetMenu/` automatically. The monitoring and support files open with comments explaining their design; [How NetMenu works](HOW-IT-WORKS.md) covers the same ground for readers.
+The Makefile and Swift package pick up any Swift file under `Sources/Beacon/` automatically. The monitoring and support files open with comments explaining their design; [How Beacon works](HOW-IT-WORKS.md) covers the same ground for readers.
 
 See [Architecture](ARCHITECTURE.md) for component responsibilities and deliberate tradeoffs.
 
 ## Configuration
 
-Product tuning lives in one file, [`Support/Configuration.swift`](../Sources/NetMenu/Support/Configuration.swift), with five typed sections:
+Product tuning lives in one file, [`Support/Configuration.swift`](../Sources/Beacon/Support/Configuration.swift), with six typed sections:
 
 | Type | Contents |
 | --- | --- |
@@ -99,6 +99,7 @@ Product tuning lives in one file, [`Support/Configuration.swift`](../Sources/Net
 | `HealthConfig` | Model identifier, delay/loss calibration, recency weighting, outlier rules, scoring window, startup settling and display smoothing. |
 | `SpeedTestConfig` | Standard/Low Data Mode budgets, stream counts, request sizes, warmup/stability rules, timeouts, cooldowns and result lifetime. |
 | `LoggingConfig` | Stats cadence, byte limit and compaction retention, probe history cap, diagnostic rotation/throttling and heartbeat cadence. |
+| `ActivityConfig` (in `Shared/ActivityLevel.swift`) | Tick, probe and Wi-Fi intervals for each activity level. Defined, but not connected yet. |
 | `ReliabilityConfig` | Watchdog resource/hang limits and timing, restart grace periods, helper deadlines and stale-file cleanup. |
 
 These are compiled defaults: edit the file and rebuild. `Configuration` exposes immutable defaults; speed tests retain their `.standard` and `.lowData` presets. Related values are computed, including healthy website cadence, the initial fallback delay, sampler timeout/freshness and retained stats bytes. Component constants such as `Health.window` are aliases to these defaults, not independent settings.
@@ -111,7 +112,7 @@ config.window = 30
 var tracker = LocalHealthTracker(config: config)
 ```
 
-Resetting a tracker preserves its configuration. Low-level OS adapters use the compiled defaults; scheduler tests replace their I/O through transport closures. Keep custom health metadata consistent by passing the same configuration to `HealthStatsSnapshot`. Scoring calibration changes should also update the model identifier and the explanation in [How NetMenu works](HOW-IT-WORKS.md).
+Resetting a tracker preserves its configuration. Low-level OS adapters use the compiled defaults; scheduler tests replace their I/O through transport closures. Keep custom health metadata consistent by passing the same configuration to `HealthStatsSnapshot`. Scoring calibration changes should also update the model identifier and the explanation in [How Beacon works](HOW-IT-WORKS.md).
 
 UI layout and font values, wire-format constants and unit conversions stay beside their implementations. User choices remain in `UserDefaults`. There is no runtime settings file.
 
@@ -133,7 +134,5 @@ Newer Command Line Tools keep the Swift Testing macro plugin where the compiler 
 Builds are signed ad hoc by default (`SIGN_ID=-`). Changes to an ad-hoc signature can invalidate macOS permission grants and cause Location or Local Network prompts to return. Use a stable signing identity to keep the app's identity consistent across rebuilds:
 
 1. Open **Keychain Access → Certificate Assistant → Create a Certificate**.
-2. Name it `netmenu-selfsign` and set the type to **Code Signing**.
-3. Build with `make run SIGN_ID=netmenu-selfsign`.
-
-For Developer ID signing, notarization and releases, see the [release guide](RELEASING.md).
+2. Name it `beacon-selfsign` and set the type to **Code Signing**.
+3. Build with `make run SIGN_ID=beacon-selfsign`.

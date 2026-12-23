@@ -1,6 +1,6 @@
-# Using NetMenu
+# Using Beacon
 
-Open NetMenu from Applications, then click its menu-bar readout to see connection details and controls. For installation and permissions, see the [README](../README.md#install).
+Open Beacon from Applications, then click its menu-bar readout to see connection details and controls. For installation and permissions, see the [README](../README.md).
 
 ## What you see
 
@@ -32,10 +32,10 @@ The menu adds:
 - **Local router** health, with the same score and packet loss, plus jitter and RTT rounded to the nearest millisecond. Supports IPv4 and IPv6 routers behind a VPN. If ping fails, it can use direct DNS, TCP or IPv4 DHCP INFORM replies instead. The row names the protocol; a router that answers none shows unavailable.
 - **Traffic**: current download and upload rate, averaged over 5 seconds. Turn on **Options → Show throughput in menu bar** to show it next to health too.
 - **Top apps**: the apps using the most bandwidth over the last 10 seconds, up to three, with their share of all traffic, such as `Top apps (~81%): Firefox`
-- **Peak**: the highest rates since you joined this network. It resets when NetMenu detects a change of network or access point.
+- **Peak**: the highest rates since you joined this network. It resets when Beacon detects a change of network or access point.
 - **Speed test** results and controls
 
-For exactly how each number is measured, see [How NetMenu works](HOW-IT-WORKS.md).
+For exactly how each number is measured, see [How Beacon works](HOW-IT-WORKS.md).
 
 ## Speed test
 
@@ -55,7 +55,7 @@ A result with `≥`, such as **≥480↓**, means the connection was still speed
 
 There are no accounts or analytics. Network requests are limited to monitoring probes, supporting DNS lookups, and the speed tests you start.
 
-- **Stats history.** Once a minute NetMenu records latency, health, throughput and Wi‑Fi details to a file on your Mac, plus every speed test. Open it with **Diagnostics → Open stats file**. It's capped at 100 MB.
-- **Diagnostic log.** A detailed log for troubleshooting, rotating at 10 MB with two older files retained. Open it with **Diagnostics → Open diagnostic log**. If NetMenu shows something that doesn't look right, this log has the details to explain it.
+- **Stats history.** Once a minute Beacon records latency, health, throughput and Wi‑Fi details to a file on your Mac, plus every speed test. Open it with **Diagnostics → Open stats file**. It's capped at 100 MB.
+- **Diagnostic log.** A detailed log for troubleshooting, rotating at 10 MB with two older files retained. Open it with **Diagnostics → Open diagnostic log**. If Beacon shows something that doesn't look right, this log has the details to explain it.
 
 Both stay on your Mac. Formats are described in [Logs](LOGS.md).

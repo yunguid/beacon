@@ -13,11 +13,11 @@ class MakeBuildIntegrationTests(unittest.TestCase):
     def test_incremental_builds_and_configuration_changes_produce_current_binaries(self):
         repo = Path(__file__).resolve().parents[2]
         arch = platform.machine()
-        with tempfile.TemporaryDirectory(prefix="netmenu-make-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="beacon-make-test-") as directory:
             root = Path(directory)
             (root / "scripts").mkdir()
             (root / "Resources").mkdir()
-            source = root / "Sources/NetMenu"
+            source = root / "Sources/Beacon"
             source.mkdir(parents=True)
             shutil.copy2(repo / "Makefile", root / "Makefile")
             for script in ["prepare-swift-build.py", "run-if-stale.py", "generate-icon.swift"]:
@@ -27,8 +27,8 @@ class MakeBuildIntegrationTests(unittest.TestCase):
             (source / "main.swift").write_text("print(message())\n")
             value = source / "value.swift"
             value.write_text('func message() -> String { "initial" }\n')
-            binary = root / "build/NetMenu"
-            signature = root / "NetMenu.app/Contents/_CodeSignature/CodeResources"
+            binary = root / "build/Beacon"
+            signature = root / "Beacon.app/Contents/_CodeSignature/CodeResources"
             object_file = root / f"build/objects/{arch}/value.o"
 
             def make(*options, succeeds=True):
@@ -63,8 +63,8 @@ class MakeBuildIntegrationTests(unittest.TestCase):
             make()
             self.assertEqual(output(), "edited")
             mapping = json.loads((root / f"build/objects/{arch}/output-file-map.json").read_text())
-            self.assertIn("Sources/NetMenu/renamed.swift", mapping)
-            self.assertNotIn("Sources/NetMenu/value.swift", mapping)
+            self.assertIn("Sources/Beacon/renamed.swift", mapping)
+            self.assertNotIn("Sources/Beacon/value.swift", mapping)
 
             make("SWIFT_FLAGS=-Onone", "MIN_OS=15.0")
             config = json.loads((root / f"build/objects/{arch}/config.json").read_text())["settings"]
@@ -88,7 +88,7 @@ class MakeBuildIntegrationTests(unittest.TestCase):
             plist.write_bytes(plistlib.dumps(info))
             make()
             self.assertEqual(binary.stat().st_mtime_ns, compiled_at)
-            subprocess.run(["codesign", "--verify", "--strict", str(root / "NetMenu.app")], check=True,
+            subprocess.run(["codesign", "--verify", "--strict", str(root / "Beacon.app")], check=True,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
             renamed.write_text("not valid Swift !!!\n")

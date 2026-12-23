@@ -1,15 +1,15 @@
 # Logs
 
-NetMenu keeps two files on your Mac. Neither is sent anywhere.
+Beacon keeps two files on your Mac. Neither is sent anywhere.
 
 | File | Open with | Size limit | Purpose |
 | --- | --- | --- | --- |
-| `~/Library/Application Support/NetMenu/stats.jsonl` | **Diagnostics → Open stats file** | 100 MB | Per-minute history and speed tests, as JSON |
-| `~/Library/Logs/NetMenu/NetMenu.log` | **Diagnostics → Open diagnostic log** | Rotates at 10 MB; two older files retained | Detailed troubleshooting log, as plain text |
+| `~/Library/Application Support/Beacon/stats.jsonl` | **Diagnostics → Open stats file** | 100 MB | Per-minute history and speed tests, as JSON |
+| `~/Library/Logs/Beacon/Beacon.log` | **Diagnostics → Open diagnostic log** | Rotates at 10 MB; two older files retained | Detailed troubleshooting log, as plain text |
 
 ## Stats log
 
-While the GUI is running and measurements are available, NetMenu appends a JSON line to `stats.jsonl` once a minute. Network changes and long sampling gaps can flush a shorter window; `secs` records its duration. When an append would exceed 100 MB, the oldest entries are dropped to keep roughly the newest 90 MB; oversized files are also trimmed at launch. A partial final line left by an interrupted write is repaired on the next append.
+While the GUI is running and measurements are available, Beacon appends a JSON line to `stats.jsonl` once a minute. Network changes and long sampling gaps can flush a shorter window; `secs` records its duration. When an append would exceed 100 MB, the oldest entries are dropped to keep roughly the newest 90 MB; oversized files are also trimmed at launch. A partial final line left by an interrupted write is repaired on the next append.
 
 Each per-minute entry includes:
 
@@ -74,16 +74,16 @@ A network change forces `status` to `failed` and adds `errors.network`. Any reta
 
 ## Diagnostic log
 
-`NetMenu.log` is for troubleshooting: when NetMenu shows something unexpected, it has the detail to explain it. Console.app also lists it under Log Reports. It records:
+`Beacon.log` is for troubleshooting: when Beacon shows something unexpected, it has the detail to explain it. Console.app also lists it under Log Reports. It records:
 
 - Probe results: each WAN target's verdict, router protocol and outcome, website results, captive check and HTTPS fallback. A result that differs from the previous one of its kind (a lost ping after replies, a failed website, a new health band) gets its own line at once. The individual results from the 30 seconds before it are written just ahead of that line, marked `(recalled)` and carrying their original timestamps, and every result is written individually for the next 30 seconds. Results that repeat the previous state are otherwise counted into one `summary` line a minute, giving each kind's state, count and lowest/median/highest time. Late results from an old network epoch or a speed test are discarded.
 - Every change of access state or health band (95–100%, then each ten points below), with the score, loss, jitter and latency; the latest values also appear in each summary
 - Network changes, Location permission changes, sleep and wake, and helper failures
 - Every speed test with its full breakdown: connections, data used, timing and errors per direction
-- A heartbeat every 5 minutes with uptime, open files, threads, memory, CPU use (NetMenu's own and its helpers') and failure counters
+- A heartbeat every 5 minutes with uptime, open files, threads, memory, CPU use (Beacon's own and its helpers') and failure counters
 
-The log rotates at 10 MB and keeps two older files (`NetMenu.1.log`, `NetMenu.2.log`), for roughly 30 MB total. The per-minute summaries alone come to a little over 1 MB a day, so on a steady network that is about three weeks of history; each change adds a minute or two of full detail, and a network with frequent changes uses the space faster. Warnings and errors also go to the macOS unified log:
+The log rotates at 10 MB and keeps two older files (`Beacon.1.log`, `Beacon.2.log`), for roughly 30 MB total. The per-minute summaries alone come to a little over 1 MB a day, so on a steady network that is about three weeks of history; each change adds a minute or two of full detail, and a network with frequent changes uses the space faster. Warnings and errors also go to the macOS unified log:
 
 ```bash
-log show --last 1d --predicate 'subsystem == "me.sokolsky.netmenu"'
+log show --last 1d --predicate 'subsystem == "io.github.yunguid.beacon"'
 ```

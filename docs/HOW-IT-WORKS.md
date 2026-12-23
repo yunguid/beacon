@@ -1,4 +1,4 @@
-# How NetMenu works
+# How Beacon works
 
 This is the detail behind each number in the menu. For what the numbers mean day to day, see the [user guide](USER-GUIDE.md).
 
@@ -6,7 +6,7 @@ This is the detail behind each number in the menu. For what the numbers mean day
 
 At launch, the health rows show “identifying network…” until the first network identity is resolved. Probes and throughput reporting begin from that baseline; initial discovery does not reset the display. Later changes of network still discard old measurements.
 
-NetMenu schedules these checks independently. Router and WAN probes target a three-second interval; because starts are aligned to a one-second tick, a round follows the previous one by three or four seconds:
+Beacon schedules these checks independently. Router and WAN probes target a three-second interval; because starts are aligned to a one-second tick, a round follows the previous one by three or four seconds:
 
 - ICMP pings to `1.1.1.1` (Cloudflare), `208.67.222.222` (OpenDNS), `8.8.8.8` (Google), `9.9.9.9` (Quad9) and `google.com`. The four addresses belong to four operators, so trouble at one of them costs one address; `google.com` is the one target that also needs DNS.
 - A probe to your physical router, subject to Local Network access, using ICMP or the [local protocol fallbacks](#local-connection-health)
@@ -25,9 +25,9 @@ When a website round finds IPv4 unavailable and IPv6 working, live WAN measureme
 
 The HTTPS latency fallback starts when no usable WAN ping has arrived (after the initial eight-second ping deadline, or ten seconds without a subsequent reply). Its potentially long timeout never delays ping results. While WAN measurements use IPv6, HTTPS fallback also uses IPv6 directly, with verified Cloudflare trace responses; it never waits for an IPv4 attempt first. While WAN measurements use IPv6, a detected login page does not suppress the fallback. Partial WAN rounds are updated in place, so five replies from one round are not five calibration samples and pending requests are not counted as lost.
 
-Pings are sent from inside NetMenu over an unprivileged ICMP socket rather than by launching `/sbin/ping`. A reply only counts if its identifier, sequence number, source address and random payload match a request NetMenu sent, since the socket also sees other apps' ping replies. Round-trip time comes from the kernel's receive timestamp, as with `ping`, checked against a monotonic clock so a clock change can't distort it. If IPv4 ICMP sockets aren't available, NetMenu falls back to `/sbin/ping`. IPv6 has no such fallback; its pings are recorded as unmeasured.
+Pings are sent from inside Beacon over an unprivileged ICMP socket rather than by launching `/sbin/ping`. A reply only counts if its identifier, sequence number, source address and random payload match a request Beacon sent, since the socket also sees other apps' ping replies. Round-trip time comes from the kernel's receive timestamp, as with `ping`, checked against a monotonic clock so a clock change can't distort it. If IPv4 ICMP sockets aren't available, Beacon falls back to `/sbin/ping`. IPv6 has no such fallback; its pings are recorded as unmeasured.
 
-A probe NetMenu couldn't run, such as a ping target whose name didn't resolve or a helper that failed to start, is recorded as *unmeasured*. It's never counted as lost, so a problem on the Mac can't masquerade as a bad network.
+A probe Beacon couldn't run, such as a ping target whose name didn't resolve or a helper that failed to start, is recorded as *unmeasured*. It's never counted as lost, so a problem on the Mac can't masquerade as a bad network.
 
 ## Latency
 
@@ -47,12 +47,12 @@ The **Local router** row shows health, packet loss, jitter and median round-trip
 
 Router discovery considers physical-interface default routes behind a VPN, supports IPv4 and scoped IPv6 link-local addresses, and skips the synthetic IPv4 gateway on CLAT networks. IPv6 probes run in-process with kernel receive timestamps, like IPv4 probes. Local health does not depend on internet website checks. No router probes are sent during the app's speed test. History is cleared when the network identity changes and on waking; for up to 30 seconds after launch, waking or a path change, missed replies are ignored until the router answers.
 
-If ICMP does not answer, NetMenu tries direct DNS, TCP 443, TCP 80, then IPv4 DHCP INFORM. It keeps the first working protocol while periodically retrying higher-priority methods. Waking, a network change and each speed test start the selection again from ICMP:
+If ICMP does not answer, Beacon tries direct DNS, TCP 443, TCP 80, then IPv4 DHCP INFORM. It keeps the first working protocol while periodically retrying higher-priority methods. Waking, a network change and each speed test start the selection again from ICMP:
 
 - **Retries.** Each candidate has its own 30-second, 60-second, two-minute, then five-minute retry backoff (with ±20% timing variation). A candidate that is promoted and then rolled back starts again at 30 seconds.
 - **Promotion.** A successful trial triggers two confirmations one second apart; three successes promote the candidate. During the next 15 seconds, two consecutive failures roll back to the previous method.
 - **Trials.** Trials do not enter health statistics, and normal router measurements retain their three-second cadence.
-- **Failures.** Once a protocol is established, missing replies count as loss; after three failures NetMenu tries alternatives, at most once every 30 seconds, and those failures are retained even when recovery or rollback succeeds. Before any protocol is established, alternatives are tried on the first ICMP failure, and that failure is not counted if one of them answers.
+- **Failures.** Once a protocol is established, missing replies count as loss; after three failures Beacon tries alternatives, at most once every 30 seconds, and those failures are retained even when recovery or rollback succeeds. Before any protocol is established, alternatives are tried on the first ICMP failure, and that failure is not counted if one of them answers.
 - **Protocol changes.** These preserve the loss window, keep latency and jitter histories separate by method, and reset display smoothing so different response times cannot create fake jitter.
 
 A router that has never answered any of them is unavailable; one that answered and then goes silent shows as loss. Probes the Mac cannot set up, such as a socket it cannot open or bind, are excluded. A send that fails because the network or host is unreachable counts as loss.
@@ -63,7 +63,7 @@ Fallback sockets are bound to the physical interface and limited to one hop, wit
 
 ## Connection health
 
-The percentage next to the latency first checks that ordinary websites load. NetMenu fetches `https://www.fastly.com/robots.txt` and `https://www.google.com/humans.txt`, bypassing caches, with an 8-second timeout each, in the order described below. At least one must return a successful HTTPS response with the expected content. Redirects, login pages, DNS resolution and TCP/TLS handshakes don't count. Nor can a working Apple captive check or Cloudflare trace stand in, since a network can allowlist those while blocking everything else.
+The percentage next to the latency first checks that ordinary websites load. Beacon fetches `https://www.fastly.com/robots.txt` and `https://www.google.com/humans.txt`, bypassing caches, with an 8-second timeout each, in the order described below. At least one must return a successful HTTPS response with the expected content. Redirects, login pages, DNS resolution and TCP/TLS handshakes don't count. Nor can a working Apple captive check or Cloudflare trace stand in, since a network can allowlist those while blocking everything else.
 
 Live monitoring checks IPv4 and IPv6 separately. These checks force the address family and bypass proxy environment settings, so a proxy cannot mask a broken local family.
 
@@ -79,9 +79,9 @@ IPv4 failure is treated as critical, and IPv6 failure alone is not:
 - **Clearing.** A successful IPv4 site clears the failure immediately. A round in which an IPv4 check could not run neither confirms the failure nor clears it. Evidence expires after 30 seconds, and network changes clear it.
 - **IPv6 alone.** IPv6 failure does not lower health or trigger a warning. Only IPv4 website success enables the slower healthy website cadence.
 
-If a measured website round has no successful site, NetMenu checks for an outage. Checks that could not run are omitted; an entirely unmeasured round does not count as failure. Health drops to **0%**, whatever the latency shows, once that failed round is corroborated by a recent failed HTTPS fallback and no recent usable ping, or by a detected login page. Otherwise NetMenu waits for a second failing website round. The menu then reports **internet sites unreachable**, or **IPv4 internet unavailable** once both IPv4 sites have failed in two consecutive rounds without working IPv6. Ping completions cannot count the same website failure twice. Website outage evidence expires after 30 seconds without a measured refresh. While rechecking, a calibrated health report notes **websites failed, rechecking**.
+If a measured website round has no successful site, Beacon checks for an outage. Checks that could not run are omitted; an entirely unmeasured round does not count as failure. Health drops to **0%**, whatever the latency shows, once that failed round is corroborated by a recent failed HTTPS fallback and no recent usable ping, or by a detected login page. Otherwise Beacon waits for a second failing website round. The menu then reports **internet sites unreachable**, or **IPv4 internet unavailable** once both IPv4 sites have failed in two consecutive rounds without working IPv6. Ping completions cannot count the same website failure twice. Website outage evidence expires after 30 seconds without a measured refresh. While rechecking, a calibrated health report notes **websites failed, rechecking**.
 
-When every IPv4 website check failed because the site's name did not resolve, no IPv6 check got as far as connecting, and a ping sent within the last ten seconds, after the lookups began to fail, has been answered, NetMenu names DNS as the fault: **DNS not resolving names; pings still answer**, or **DNS lookups failed, rechecking** before the failure is confirmed. The score is the same as for any other website failure, since sites still do not load. Without an answering ping, unresolved names are treated as part of an ordinary outage.
+When every IPv4 website check failed because the site's name did not resolve, no IPv6 check got as far as connecting, and a ping sent within the last ten seconds, after the lookups began to fail, has been answered, Beacon names DNS as the fault: **DNS not resolving names; pings still answer**, or **DNS lookups failed, rechecking** before the failure is confirmed. The score is the same as for any other website failure, since sites still do not load. Without an answering ping, unresolved names are treated as part of an ordinary outage.
 
 When websites load, health scores the last 60 seconds of probes, weighting each by `2^(-max(0, age in seconds) / 15)`: a new sample has weight 1, a 15-second-old sample 0.5, a 30-second-old sample 0.25, and a 60-second-old sample 0.0625. Older samples are excluded. Loss uses weighted lost/total counts; jitter uses a weighted average of all valid same-target RTT deltas, dated by the newer reply; latency uses a weighted median. Target outlier detection still uses actual packet counts. Local health uses the same weighting. Partial rounds update as individual results arrive. The score is averaged over 10 seconds and changes at most once every 10 seconds. Once a latency reading exists, a spinner stands in for the score until three probe cycles have been measured. With no latency reading yet, the menu bar shows `✕` and no score, unless an outage is already confirmed. A confirmed outage skips calibration and smoothing. After a verified recovery, normal scoring resumes without averaging in the forced 0%.
 
@@ -123,11 +123,11 @@ A warning beside the menu-bar quality percentage appears immediately for a misse
 
 ## Network-name discovery
 
-Network-name discovery reads current connection metadata through CoreWLAN and `ipconfig getsummary` (only `ipconfig` for `--sample`). It does not run `system_profiler SPAirPortDataType`, which can trigger Wi-Fi scans. When the name is unavailable, NetMenu shows “Wi-Fi” or “VPN” instead.
+Network-name discovery reads current connection metadata through CoreWLAN and `ipconfig getsummary` (only `ipconfig` for `--sample`). It does not run `system_profiler SPAirPortDataType`, which can trigger Wi-Fi scans. When the name is unavailable, Beacon shows “Wi-Fi” or “VPN” instead.
 
 ## Throughput and peaks
 
-Download and upload rates come from the byte counters of the Mac's physical `en*` interfaces, read once a second through a routing `sysctl`. Only `en*` interfaces are counted. That includes local network traffic and leaves out loopback and VPN tunnel interfaces; a tunnel's bytes already cross a physical interface, so counting both would double them. **Traffic** shows a 5-second average. **Peak** is the highest eligible sampling-interval rate since joining the network, normally a one-second measurement. Intervals under 0.75 seconds count toward averages but not peaks. Gaps over five seconds are excluded and reset the sampling baseline. Peaks reset when NetMenu detects a network change, including a switch to another Wi‑Fi network or access point. A switch between access points of the same network is only visible with Location access, which is what exposes the access-point identifier.
+Download and upload rates come from the byte counters of the Mac's physical `en*` interfaces, read once a second through a routing `sysctl`. Only `en*` interfaces are counted. That includes local network traffic and leaves out loopback and VPN tunnel interfaces; a tunnel's bytes already cross a physical interface, so counting both would double them. **Traffic** shows a 5-second average. **Peak** is the highest eligible sampling-interval rate since joining the network, normally a one-second measurement. Intervals under 0.75 seconds count toward averages but not peaks. Gaps over five seconds are excluded and reset the sampling baseline. Peaks reset when Beacon detects a network change, including a switch to another Wi‑Fi network or access point. A switch between access points of the same network is only visible with Location access, which is what exposes the access-point identifier.
 
 ## Top apps
 
@@ -137,7 +137,7 @@ Attribution follows each PID's parent chain to the nearest application, so `Chat
 
 Ranking consolidates by resolved app-bundle path (or executable identity), never by display name. Known bundle IDs receive readable menu aliases such as Chrome, VS Code, Edge, Teams, Zoom, and Docker. Connection snapshots in the stats log resolve callers the same way, then add together entries that share a name.
 
-NetMenu reads macOS's built-in `nettop` counters for TCP, UDP and QUIC traffic on Wi-Fi and wired interfaces, including local network traffic but excluding loopback. Helpers inside the same app bundle are grouped together. Separate callers stay distinct even when they share a display name. Traffic from the helper processes NetMenu runs, such as `curl` for its website checks, counts as NetMenu. This needs no administrator access or new permission in a normal app launch. App names stay on your Mac; connection snapshots include app names in the local stats log.
+Beacon reads macOS's built-in `nettop` counters for TCP, UDP and QUIC traffic on Wi-Fi and wired interfaces, including local network traffic but excluding loopback. Helpers inside the same app bundle are grouped together. Separate callers stay distinct even when they share a display name. Traffic from the helper processes Beacon runs, such as `curl` for its website checks, counts as Beacon. This needs no administrator access or new permission in a normal app launch. App names stay on your Mac; connection snapshots include app names in the local stats log.
 
 Shares are approximate because socket and interface counters differ. Unattributed interface traffic stays in the total; if app counters exceed that total, their sum is used instead. If interface counters are temporarily missing, the app counters supply the total. VPNs, proxies and shared services may appear as the traffic owner.
 
@@ -167,7 +167,7 @@ If one direction fails, the other's result is kept as a **Partial test** and the
 
 ## Reliability
 
-NetMenu is meant to run for weeks without a restart:
+Beacon is meant to run for weeks without a restart:
 
 - Every helper process is reaped and its pipes closed as soon as it finishes; nothing accumulates per probe.
 - Both files are size-capped: the diagnostic log rotates, and the stats file drops its oldest entries.

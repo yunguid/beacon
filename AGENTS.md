@@ -1,6 +1,6 @@
-# Working on NetMenu
+# Working on Beacon
 
-Notes for coding agents. NetMenu is a macOS menu-bar network monitor: one Swift target, no dependencies, built with a Makefile. People install it through the Homebrew cask in this repository.
+Notes for coding agents. Beacon is a macOS menu-bar network monitor: one Swift target, no dependencies, built with a Makefile. It started from [NetMenu](https://github.com/SokolskyNikita/mac-net-monitor-toolbar) and keeps its history and MIT notice.
 
 Almost everything here is guidance with its reason attached, not law. If a reason no longer holds, or you see a better approach, propose the change and say which reason you are setting aside. The only firm items are in [Ask the owner first](#ask-the-owner-first).
 
@@ -10,7 +10,7 @@ Almost everything here is guidance with its reason attached, not law. If a reaso
 | --- | --- |
 | `make test` | Swift Testing suites. Needs no internet. About 30 seconds. |
 | `make test-build` | Tests for the build scripts. |
-| `make app` | Build and sign `NetMenu.app` (universal, ad hoc). |
+| `make app` | Build and sign `Beacon.app` (universal, ad hoc). |
 | `make check` | One real probe cycle through the CLI. Uses the network. |
 | `make dist` | Release zip. |
 
@@ -20,15 +20,15 @@ Running `make test` after a change under `Sources/` or `Tests/` is the cheapest 
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): which component owns what.
 - [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): what every probe and number means. Worth reading the relevant section before changing a probe.
-- `Sources/NetMenu/Support/Configuration.swift`: the tunables.
-- The header comment of `Sources/NetMenu/Monitoring/latency.swift` lists the real hotel and in-flight networks that shaped the probe rules.
+- `Sources/Beacon/Support/Configuration.swift`: the tunables.
+- The header comment of `Sources/Beacon/Monitoring/latency.swift` lists the real hotel and in-flight networks that shaped the probe rules.
 
 ## Ask the owner first
 
 These affect other people or cannot be undone, so they are the owner's call each time:
 
-- **Publishing.** Pushing a `v*.*.*` tag publishes a release, and pushing to `main` changes what the Homebrew tap serves.
-- **Anything that changes what users must trust.** Examples: a cask step that removes the quarantine flag, a change to how releases are signed, or a new permission prompt.
+- **Publishing.** Making the repository public, or publishing a release.
+- **Anything that changes what users must trust.** Examples: a change to how releases are signed, or a new permission prompt.
 
 ## Current design decisions and why
 
@@ -75,19 +75,22 @@ The docs are meant to match the code line by line. To keep them that way, a beha
 - A stats field or log line: [docs/LOGS.md](docs/LOGS.md). Old entries stay in users' files, so it helps to say what older ones contained.
 - Scoring calibration: `HealthConfig.model` identifies the model in the stats file, so a recalibration should change it.
 
-## Releasing
+## Continuous integration
 
-The steps are in [docs/RELEASING.md](docs/RELEASING.md). Things to know:
+`.github/workflows/ci.yml` builds and tests pull requests on a GitHub Mac runner. Mac minutes cost money on a private repository, so push finished batches, not each small edit. A Linux session cannot build the app: say that a change is unbuilt until this check passes.
 
-- CI does not run tests, so `make test`, `make test-build` and `make dist` are the only validation a release gets, and they are run locally before tagging.
-- CI rewrites the version and checksum in `Casks/netmenu.rb` after each release. Editing them by hand is only needed if that CI step failed.
-- Releases are currently ad-hoc signed and not notarized, so macOS blocks each new version until the user allows it. The workflow signs and notarizes by itself once the Apple secrets in the release guide are set.
+## Working in parallel
+
+- `Sources/Beacon/Shared/` holds the types that the parts agree on. Changing one affects every open branch, so propose it before you do it.
+- `App/beacon.swift` connects everything. Only the integration change edits it. Put new behavior in its own file with a small entry point that integration can call.
+- `SampleHistory` is invented data for tests and UI work. The shipped menu must not show it.
+- Read intervals from `Configuration.activity`, so that background cost stays in one place.
 
 ## Checking a change in the real app
 
 Tests don't cover the running app. After a change to probes or logging, it helps to run the build and read:
 
-- `~/Library/Logs/NetMenu/NetMenu.log`: probe results, one summary line a minute, warnings and errors.
-- `~/Library/Application Support/NetMenu/stats.jsonl`: one JSON line a minute.
+- `~/Library/Logs/Beacon/Beacon.log`: probe results, one summary line a minute, warnings and errors.
+- `~/Library/Application Support/Beacon/stats.jsonl`: one JSON line a minute.
 
 Most failure paths need a network you won't have, such as a captive portal, an IPv4-only link or a broken resolver. Say plainly what you could not exercise.

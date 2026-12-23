@@ -55,7 +55,7 @@ def prepare(cache, source_root, settings):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
-    parser.add_argument("--source-root", type=Path, default=Path("Sources/NetMenu"))
+    parser.add_argument("--source-root", type=Path, default=Path("Sources/Beacon"))
     parser.add_argument("--compiler", default="swiftc")
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--target", required=True)

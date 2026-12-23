@@ -12,7 +12,7 @@ spec.loader.exec_module(build)
 
 class IncrementalBuildTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="netmenu-build-test-")
+        self.directory = tempfile.TemporaryDirectory(prefix="beacon-build-test-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.sources = self.root / "Sources"

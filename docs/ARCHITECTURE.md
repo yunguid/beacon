@@ -1,6 +1,6 @@
 # Architecture
 
-NetMenu is a single-target native macOS app. Its boundaries are measurement policy, operating-system I/O, presentation and persistence. The folders under `Sources/NetMenu/` are organizational, not separately compiled modules.
+Beacon is a single-target native macOS app. Its boundaries are measurement policy, operating-system I/O, presentation and persistence. The folders under `Sources/Beacon/` are organizational, not separately compiled modules.
 
 ## Responsibilities
 
