@@ -234,10 +234,11 @@ struct AlertPolicy {
     ///     internet is confirmed unreachable.
     ///   - wifi: a reading of this moment, see `WiFiReading.ifRecent`.
     ///   - wifiInUse: Wi-Fi carries the traffic, see `Identity.usesWiFi`.
+    ///   - hasNetwork: macOS names a network, so the Mac has an address and a route.
     ///   - allowed: `AlertSettings.allowed`. An alert that comes due while it is turned off is
     ///     dropped, so turning alerts on never replays an old one.
     mutating func update(diagnosis: Diagnosis, internet: HealthReport?, wifi: WiFiReading?, wifiInUse: Bool,
-                         allowed: Set<BeaconAlert.Kind>, at date: Date) -> [BeaconAlert] {
+                         hasNetwork: Bool, allowed: Set<BeaconAlert.Kind>, at date: Date) -> [BeaconAlert] {
         let step = advance(to: date)
         internetWorks = nil
         guard isAwake(after: step) else { return [] }
@@ -247,8 +248,7 @@ struct AlertPolicy {
         }
 
         let quality = wifiInUse ? wifi?.sample?.quality : nil
-        let isProven = internet != nil || diagnosis.location == .loginPage
-        let linkReturned = followLink(offline: diagnosis.location == .offline, isProven: isProven, wifi,
+        let linkReturned = followLink(isThere: hasLink(diagnosis.location, internet, hasNetwork: hasNetwork), wifi,
                                       inUse: wifiInUse, step: step)
         let works = answer(diagnosis.location, internet)
         internetWorks = works
@@ -328,10 +328,19 @@ struct AlertPolicy {
         return true
     }
 
+    /// nil when it is not known. Wi-Fi joins some seconds before the Mac has an address, and only
+    /// then `joined` tells which network it is. Right after a wake macOS still names the network from
+    /// before the sleep. That one may be gone until something is measured over it.
+    private func hasLink(_ location: FaultLocation, _ internet: HealthReport?, hasNetwork: Bool) -> Bool? {
+        if location == .offline { return false }
+        let isKnown = link != .notSeen || internet != nil || location == .loginPage
+        return hasNetwork && isKnown ? true : nil
+    }
+
     /// Returns whether a lost link has just come back.
-    /// - Parameter isProven: something was measured over the link.
-    private mutating func followLink(offline: Bool, isProven: Bool, _ wifi: WiFiReading?, inUse: Bool, step: TimeInterval) -> Bool {
-        if offline {
+    private mutating func followLink(isThere: Bool?, _ wifi: WiFiReading?, inUse: Bool, step: TimeInterval) -> Bool {
+        guard let isThere else { return false }
+        if !isThere {
             if wifi?.state == .off, !wiredFor.reached(config.settleFor) {
                 // Wi-Fi was turned off on purpose. The radio and the link are read at different
                 // moments. So the link may already have been taken for lost, or the radio may
@@ -343,8 +352,6 @@ struct AlertPolicy {
             }
             return false
         }
-        // Right after a wake macOS still names the network from before the sleep. It may be gone.
-        if link == .notSeen, !isProven { return false }
         if inUse { wiredFor = nil } else { wiredFor.extend(by: step) }
         let returned = link == .lost
         link = .present

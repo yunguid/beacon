@@ -8,6 +8,7 @@ private struct Scene {
     var internet: HealthReport? = HealthReport(score: 100, loss: 0, jitterMs: 2, latencyMs: 20)
     var wifi: WiFiReading? = joined(rssi: -60)
     var wifiInUse = true
+    var hasNetwork = true
 
     static let good = Scene()
     /// The time after a network change in which the health tracker has no report yet.
@@ -16,7 +17,7 @@ private struct Scene {
         Scene(location: location, internet: HealthReport(score: 0, loss: 1, latencyMs: nil, internetReachable: false))
     }
     static func noLink(_ radio: WiFiLinkState? = .notJoined) -> Scene {
-        Scene(location: .offline, internet: nil, wifi: radio.map { WiFiReading(at: start, state: $0) }, wifiInUse: false)
+        Scene(location: .offline, internet: nil, wifi: radio.map { WiFiReading(at: start, state: $0) }, wifiInUse: false, hasNetwork: false)
     }
     static func signal(_ rssi: Int, noise: Int? = -92) -> Scene { Scene(wifi: joined(rssi: rssi, noise: noise)) }
 
@@ -53,7 +54,7 @@ private struct Timeline {
         let end = time + duration
         while time < end {
             let sent = policy.update(diagnosis: Diagnosis(location: scene.location, summary: ""), internet: scene.internet,
-                                     wifi: scene.wifi, wifiInUse: scene.wifiInUse, allowed: allowed,
+                                     wifi: scene.wifi, wifiInUse: scene.wifiInUse, hasNetwork: scene.hasNetwork, allowed: allowed,
                                      at: Scene.start.addingTimeInterval(time + clockError))
             alerts += sent.map { (time, $0) }
             time += every

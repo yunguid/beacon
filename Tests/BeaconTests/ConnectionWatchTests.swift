@@ -130,12 +130,13 @@ private final class Day {
         readRadio()
     }
 
+    /// The radio joins before the Mac has an address and with it a network.
     func joinAgain(_ identity: Identity = Day.home) {
         radio = .joined
-        network = .init()
         name = identity.network
-        move(to: identity)
         readRadio()
+        network = .init()
+        move(to: identity)
     }
 
     /// The first update after a wake still has the network from before the sleep.

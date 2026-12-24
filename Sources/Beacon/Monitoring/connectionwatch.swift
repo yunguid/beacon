@@ -131,7 +131,7 @@ struct ConnectionWatch {
         let wasAsleep = policy.isAsleep
         // The name of the interface does not get old.
         let alerts = policy.update(diagnosis: found, internet: internet, wifi: reading, wifiInUse: identity.usesWiFi(wifi),
-                                   allowed: allowed, at: watched)
+                                   hasNetwork: !isOffline, allowed: allowed, at: watched)
         guard !policy.isAsleep else { return Output(alerts: alerts) }
         // The alerts wait only so long for a wake notice that does not come.
         if wasAsleep { wake() }
