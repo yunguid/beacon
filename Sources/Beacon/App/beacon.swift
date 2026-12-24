@@ -210,16 +210,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     }
 
     /// One wake of the clock. `jobs` are those that are due.
-    private func wake(_ jobs: Set<WakeJob>) {
-        let now = BandwidthClock.now()
+    func wake(_ jobs: Set<WakeJob>, counters: @autoclosure () -> Counters? = readCounters(), at now: TimeInterval = BandwidthClock.now()) {
         if jobs.contains(.wifi) { wifiMonitor.poll() }
         // At every wake: router trials and the HTTPS fallback have their own times.
         pollProbes(at: now)
         guard jobs.contains(.tick) else { return }
+        // First, because it finds out whether the Mac has slept.
+        tick(counters: counters(), at: now)
         if identityJob.isDue(at: now) { idQ.async { [weak self] in self?.refreshIdentity() } }
         if statsJob.isDue(at: now) { flushLog(at: now) }
-        if heartbeatJob.isDue(at: now) { heartbeat() }
-        tick(at: now)
+        if heartbeatJob.isDue(at: now) { heartbeat(at: now) }
     }
 
     /// Call this whenever something changed that decides how much work the app may do.
@@ -269,8 +269,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         defaults.set(Int(getpid()), forKey: Self.runningPIDKey)
     }
 
-    func heartbeat() {
-        let now = BandwidthClock.now()
+    func heartbeat(at now: TimeInterval = BandwidthClock.now()) {
         let mb = ResourceUsage.footprintBytes().map { String(format: "%.1f", Double($0) / 1e6) } ?? "?"
         let sinceCycle = lastCycleAt.map { String(format: "%.0fs", now - $0) } ?? "never"
         let cpu = ResourceUsage.cpuSeconds()
@@ -305,6 +304,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             RouteCache.shared.invalidate()
             // Wi-Fi takes a few seconds to rejoin; that is not loss on the network we measure.
             self.watch.wake()
+            // Before the refresh below, or the alerts take this wake for a lost connection.
             self.restartHealth(reason: "wake")
             // The timer stood still during the sleep.
             self.clock.resync()
@@ -453,12 +453,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     }
 
     /// Initial discovery establishes a baseline; only subsequent changes clear measurements.
-    func applyIdentity(_ new: Identity) {
+    func applyIdentity(_ new: Identity, counters: @autoclosure () -> Counters? = readCounters(), at now: TimeInterval = BandwidthClock.now()) {
         if !hasResolvedIdentity {
             setIdentity(new)
             hasResolvedIdentity = true
-            let now = BandwidthClock.now()
-            bandwidth = BandwidthTracker(counters: readCounters(), at: now)
+            bandwidth = BandwidthTracker(counters: counters(), at: now)
             probeStats = ProbeStatsWindow(at: now)
             health.settle(at: now); localHealth.settle(at: now)
             startAppBandwidth()
@@ -478,7 +477,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             DiagLog.shared.info("network", "identity iface=\(new.iface ?? "-") type=\(new.type)"
                 + " network=\(new.network ?? "-") bssid=\(new.bssid ?? "-") router=\(new.router ?? "-")"
                 + " rssi=\(new.rssi.map(String.init) ?? "-") channel=\(new.channel.map(String.init) ?? "-")")
-            let counters = readCounters(); let now = BandwidthClock.now()
+            let counters = counters()
+            recordTraffic(counters, at: now)
             flushLog(at: now)
             bandwidth.resetConnection(counters: counters, at: now)
             resetAppBandwidth(at: now)
@@ -511,12 +511,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
 
     func tick(counters: Counters? = readCounters(), at: TimeInterval = BandwidthClock.now()) {
         guard hasResolvedIdentity else { return }
-        if case .gap(let endedAt) = bandwidth.record(counters, at: at, interval: clock.intervals.tick) {
-            resetAppBandwidth(at: at)
-            flushLog(at: endedAt, resetAt: at)
-        }
+        recordTraffic(counters, at: at)
         showTopApps(at: at)
         refresh(at: at)
+    }
+
+    /// A gap means that the Mac has slept. The notice of the wake can come later or not at all, so
+    /// this ends the stats line where the gap began.
+    private func recordTraffic(_ counters: Counters?, at now: TimeInterval) {
+        guard case .gap(let endedAt) = bandwidth.record(counters, at: now, interval: clock.intervals.tick) else { return }
+        lastWakeAt = now
+        resetAppBandwidth(at: now)
+        flushLog(at: endedAt, resetAt: now)
     }
 
     /// Calculates the reports once and gives the same values to the history, the alerts, the menu
