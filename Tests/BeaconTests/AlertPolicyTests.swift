@@ -53,7 +53,7 @@ private struct Timeline {
     mutating func play(_ scene: Scene, for duration: TimeInterval) {
         let end = time + duration
         while time < end {
-            let sent = policy.update(diagnosis: Diagnosis(location: scene.location, summary: ""), internet: scene.internet,
+            let sent = policy.update(diagnosis: Diagnosis(location: scene.location, summary: "Row: \(scene.location)"), internet: scene.internet,
                                      wifi: scene.wifi, wifiInUse: scene.wifiInUse, hasNetwork: scene.hasNetwork, allowed: allowed,
                                      at: Scene.start.addingTimeInterval(time + clockError))
             alerts += sent.map { (time, $0) }
@@ -150,19 +150,15 @@ private let hour: TimeInterval = 3600
         #expect(day.alerts.allSatisfy { !$0.alert.playsSound })
     }
 
-    @Test func outageNamesItsLikelyCause() {
-        let titles = FaultLocation.allCases.map { location -> String in
+    @Test func outageSaysWhatTheMenuSays() {
+        for location in FaultLocation.allCases {
             var day = Timeline()
             day.play(.good, for: minute)
             day.play(location == .offline ? .noLink() : .dead(location), for: 3 * minute)
-            #expect(day.alerts.count == 1, "\(location)")
-            return day.alerts.first?.alert.title ?? ""
+            let title = [.offline: "No network connection", .loginPage: "Login needed"][location] ?? "No internet connection"
+            #expect(day.alerts.map(\.alert.title) == [title])
+            #expect(day.lastText == "Row: \(location)")
         }
-        #expect(titles.filter { $0 == "No internet connection" }.count == 6)
-        #expect(BeaconAlert.outage(.offline).title == "No network connection")
-        #expect(BeaconAlert.outage(.loginPage).title == "Login needed")
-        // Every cause has its own text, except for the two that are no cause.
-        #expect(Set(FaultLocation.allCases.map { BeaconAlert.outage($0).body }).count == FaultLocation.allCases.count - 1)
     }
 
     @Test func slowOrLossyConnectionIsNotAnOutage() {
@@ -907,7 +903,7 @@ private let hour: TimeInterval = 3600
     @Test func notifierIsSafeWithoutAnAppBundleAndHasTheNamesThatMacOSCalls() {
         let notifier = Notifier()
         notifier.requestPermission()
-        notifier.send(.outage(.internet))
+        notifier.send(.outage(Diagnosis(location: .internet, summary: "The internet connection is down.")))
         #expect(notifier.permission == .unknown)
         for name in ["userNotificationCenter:willPresentNotification:withCompletionHandler:",
                      "userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:"] {

@@ -87,9 +87,11 @@ enum FaultFinder {
         /// The answers that compare the two paths.
         var hasPlace: Bool { [.weakSignal, .routerLink, .localUnclear, .internetPoor].contains(self) }
         var isProblem: Bool { hasPlace || self == .unclear }
+        /// What macOS reports about the link now.
+        var isLinkState: Bool { [.wifiOff, .notJoined, .noConnection].contains(self) }
         /// What macOS or a website check reports now. These show at once.
         var isReported: Bool {
-            [.wifiOff, .notJoined, .noConnection, .onlyIPv6, .namesFail, .internetDown, .downUnclear, .rechecking].contains(self)
+            isLinkState || [.onlyIPv6, .namesFail, .internetDown, .downUnclear, .rechecking].contains(self)
         }
     }
 
@@ -364,6 +366,9 @@ struct DiagnosisTracker {
         if next?.row != row { next = (row, now) }
         if let next, now.timeIntervalSince(next.since) >= config.holdFor {
             shown = row
+        } else if row.isLinkState || shown.isLinkState {
+            // The Wi-Fi row changes at the same moment and must not contradict this one.
+            shown = row.isReported || row == .healthy ? row : .measuring
         } else if internet?.isDown == true {
             // An outage shows at once. After that its place must be steady before it changes.
             if last?.input.internet?.isDown != true { shown = row }

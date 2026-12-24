@@ -69,30 +69,15 @@ struct BeaconAlert: Equatable, Sendable {
 }
 
 extension BeaconAlert {
-    static func outage(_ location: FaultLocation) -> Self {
-        let title = "No internet connection"
-        switch location {
-        case .offline:
-            return Self(kind: .outage, title: "No network connection",
-                        body: "This Mac lost its network and has not found another one.")
-        case .loginPage:
-            return Self(kind: .outage, title: "Login needed",
-                        body: "This network wants you to log in before you can use the internet.")
-        case .wifi:
-            return Self(kind: .outage, title: title,
-                        body: "Wi-Fi is the likely cause. Moving closer to the Wi-Fi router may help.")
-        case .router:
-            return Self(kind: .outage, title: title,
-                        body: "The router does not answer. It may be off or restarting.")
-        case .internet:
-            return Self(kind: .outage, title: title,
-                        body: "The router answers, but the internet behind it does not. The provider is the likely cause.")
-        case .dns:
-            return Self(kind: .outage, title: title,
-                        body: "Website names cannot be looked up. The DNS server is the likely cause.")
-        case .none, .unknown:
-            return Self(kind: .outage, title: title, body: "The cause is not known yet.")
+    /// It says what the first row of the menu says at this moment.
+    static func outage(_ found: Diagnosis) -> Self {
+        let title: String
+        switch found.location {
+        case .offline: title = "No network connection"
+        case .loginPage: title = "Login needed"
+        case .wifi, .router, .internet, .dns, .unknown, .none: title = "No internet connection"
         }
+        return Self(kind: .outage, title: title, body: found.summary)
     }
 
     /// `atLeast`: part of the outage was not watched, so its true length is not known.
@@ -194,6 +179,8 @@ struct AlertPolicy {
     /// Whether the internet worked at the last update. nil when nothing shows it, which counts
     /// neither as good nor as bad. The outages in the history follow the same answer.
     private(set) var internetWorks: Bool?
+    /// The outage that goes on now was worth an alert, even if the user has turned alerts off.
+    var hasNoticedOutage: Bool { outage.map { $0.notice != .pending } ?? false }
     /// No wake notice has come since the sleep notice.
     var isAsleep: Bool { asleepFor != nil }
 
@@ -256,7 +243,7 @@ struct AlertPolicy {
         followSignal(quality, inUse: wifiInUse, step: step)
 
         guard let alert = dueAlert(works: works, linkReturned: linkReturned, ended: ended,
-                                   location: diagnosis.location, quality: quality, sample: wifi?.sample) else { return [] }
+                                   diagnosis: diagnosis, quality: quality, sample: wifi?.sample) else { return [] }
         let isSent = allowed.contains(alert.kind)
         if isSent { sent.append(now) }
         switch alert.kind {
@@ -276,7 +263,7 @@ struct AlertPolicy {
 
     // MARK: Rules
 
-    private func dueAlert(works: Bool?, linkReturned: Bool, ended: Outage?, location: FaultLocation,
+    private func dueAlert(works: Bool?, linkReturned: Bool, ended: Outage?, diagnosis: Diagnosis,
                           quality: SignalQuality?, sample: WiFiSample?) -> BeaconAlert? {
         if let ended, ended.notice == .announced {
             return .recovery(after: ended.length, atLeast: ended.partlyUnseen)
@@ -288,8 +275,8 @@ struct AlertPolicy {
             return .unstable(drops: drops.count, within: now - drops[0], weakWiFi: quality == .weak)
         }
         guard now >= quietUntil else { return nil }
-        if works == false, outage?.notice == .pending, downFor.reached(patience(for: location)) {
-            return .outage(location)
+        if works == false, outage?.notice == .pending, downFor.reached(patience(for: diagnosis.location)) {
+            return .outage(diagnosis)
         }
         if quality == .weak, let sample, weakFor >= config.weakAfter, weak.allows(at: now, after: config.repeatAfter) {
             return .weakWiFi(sample)

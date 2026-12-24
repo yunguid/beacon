@@ -140,7 +140,7 @@ struct ConnectionWatch {
         if !isOffline { network = identity }
         let works = policy.internetWorks
         let events = outages.update(works: works, isOffline: isOffline, location: found.location,
-                                    radioReadAt: wifi?.at, at: date)
+                                    radioReadAt: wifi?.at, isNoticed: policy.hasNoticedOutage, at: date)
         var output: Output
         if !isOffline {
             output = measured(health: works == false ? 0 : internet.map { Double($0.score) }, at: date)
@@ -307,17 +307,21 @@ struct OutageLog {
     /// - Parameters:
     ///   - works: the answer of the rule that the alerts follow, see `AlertPolicy.internetWorks`.
     ///   - radioReadAt: time of the newest Wi-Fi reading that this answer is based on.
-    mutating func update(works: Bool?, isOffline: Bool, location: FaultLocation, radioReadAt: Date?, at date: Date) -> [HistoryEvent] {
+    ///   - isNoticed: see `AlertPolicy.hasNoticedOutage`. Such an outage counts even if the Mac was
+    ///     never online, because the alert leads to the history.
+    mutating func update(works: Bool?, isOffline: Bool, location: FaultLocation, radioReadAt: Date?, isNoticed: Bool,
+                         at date: Date) -> [HistoryEvent] {
+        let counts = wasOnline || isNoticed
         if isOffline { linkLost(at: date) }
         switch link {
         case .lost(let lostAt) where !isOffline:
             // Back on the same network. Short outages count too.
             link = .present
-            return open(at: lostAt, lostLink: true, .offline)
+            return open(at: lostAt, lostLink: true, .offline, counts: counts)
         case .lost(let lostAt) where works == false && location == .offline:
             // An older reading may not show yet that the radio was switched off.
             guard date.timeIntervalSince(lostAt) >= config.linkLossHold, radioReadAt.map({ $0 > lostAt }) ?? true else { return [] }
-            return open(at: lostAt, lostLink: true, location)
+            return open(at: lostAt, lostLink: true, location, counts: counts)
         case .lost where works == nil && location == .offline:
             link = .absent
             return []
@@ -328,13 +332,13 @@ struct OutageLog {
         }
         // The radio may have been read before the link came back. Then nothing is known yet.
         guard !isOffline, location != .offline, let works else { return [] }
-        return works ? close(at: date) : open(at: date, lostLink: false, location)
+        return works ? close(at: date) : open(at: date, lostLink: false, location, counts: counts)
     }
 
-    private mutating func open(at date: Date, lostLink: Bool, _ location: FaultLocation) -> [HistoryEvent] {
+    private mutating func open(at date: Date, lostLink: Bool, _ location: FaultLocation, counts: Bool) -> [HistoryEvent] {
         // Without a link nothing works, so the first success of any kind is the end of it.
         if lostLink { connection.failed(at: date); websites.failed(at: date) }
-        guard wasOnline, !isOpen else { return [] }
+        guard counts, !isOpen else { return [] }
         let first = [connection.failingSince, websites.failingSince].compactMap { $0 }.min() ?? date
         start = first
         return [.outageStarted(at: first, location: location)]

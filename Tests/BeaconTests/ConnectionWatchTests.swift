@@ -592,7 +592,7 @@ private let start: TimeInterval = 4 * minute
         day.play(for: 4)
         day.loseLink()
         day.play(for: minute)
-        #expect(day.alertKinds == [.outage])
+        #expect(day.alertKinds == [.outage] && day.outages.map(\.location) == [.offline])
     }
 
     @Test func aSpeedTestIsNotCounted() throws {
@@ -683,15 +683,30 @@ private let start: TimeInterval = 4 * minute
         #expect(day.outages.map(\.location) == [.loginPage] && day.alertKinds == [.outage])
     }
 
-    @Test func aLoginPageBeforeTheFirstWebsiteIsNoOutage() {
-        let day = Day(network: Day.loginPage)
-        day.play(for: 3 * minute)
-        #expect(day.places.last?.place == .loginPage)
-        #expect(day.alertKinds == [.outage])
+    /// A click on the alert opens the history, so the outage must be there.
+    @Test(arguments: [false, true]) func anOutageFromTheStartIsInTheHistoryOnceItIsAnnounced(isLoginPage: Bool) throws {
+        let day = Day(network: isLoginPage ? Day.loginPage : Day.dead)
+        day.play(for: 25)
+        #expect(day.places.last?.place != FaultLocation.none && day.events == [] && day.alertLog == [])
+        day.play(until: 3 * minute)
+        #expect(day.alertKinds == [.outage] && day.outages.count == 1)
         day.network = .init()
         day.play(for: 2 * minute)
-        #expect(day.events == [])
         #expect(day.alertKinds == [.outage, .recovery])
+        #expect(day.hasOutages((0, day.answer(from: 3 * minute), isLoginPage ? .loginPage : .internet)), "\(day.outages)")
+    }
+
+    @Test func aMacThatNeedsAMomentToGetOnlineAfterAWakeHadNoOutage() {
+        let day = Day()
+        day.play(until: start)
+        day.network = Day.dead
+        day.sleep(for: 10 * minute)
+        // Long enough for the first row of the menu, and too short for an alert.
+        day.play(for: 50)
+        day.network = .init()
+        day.play(for: 2 * minute)
+        #expect(day.places.map(\.place).contains(.internet))
+        #expect(day.events == [] && day.alertLog == [])
     }
 
     // MARK: Dates of an outage

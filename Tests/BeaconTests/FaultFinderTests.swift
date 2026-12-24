@@ -581,6 +581,21 @@ private struct Watch {
         }
     }
 
+    @Test func theLineFollowsTheRadioAlsoWhileNoWebsiteLoads() {
+        func summary(_ link: WiFiReading, _ watch: inout Watch) -> String {
+            var input = offline(link)
+            input.internet = down()
+            watch.feed(input)
+            return watch.shown.summary
+        }
+        var watch = Watch.afterAHealthyMinute()
+        watch.feed(input(internet: down()), for: 60)
+        #expect(summary(radio(.off), &watch) == "Wi-Fi is off. Turn it on to connect.")
+        #expect(summary(radio(.notJoined), &watch) == "Wi-Fi is not connected to a network. Choose one to connect.")
+        // The radio has joined some seconds before the Mac has an address.
+        #expect(summary(good, &watch) == "Checking the connection.")
+    }
+
     @Test func theFirstReportsDoNotShowThatAllIsWell() throws {
         // The first lost pings are reported after 8 seconds. Until then the reports look clean.
         var watch = Watch()
