@@ -217,6 +217,18 @@ import Testing
         let page = Data(("<html>" + String(repeating: "x", count: 3000)).utf8) + Data([0xff])
         #expect(Latency.judgePortal(HTTPReply(ending: .complete, status: 200, body: page)) == .portal)
     }
+
+    /// Hotels write their login pages in every language and encoding.
+    @Test func aLoginPageCanHaveAnyEncoding() {
+        func judge(_ body: Data) -> Latency.Captive { Latency.judgePortal(HTTPReply(ending: .complete, status: 200, body: body)) }
+        // "Gäste" in Latin-1. No UTF-8 text has this byte in this place.
+        #expect(judge(Data("<html>G".utf8) + [0xe4] + Data("ste".utf8)) == .portal)
+        // Each character has three bytes, so in two of these pages the part that is examined ends inside one.
+        for start in ["", "x", "xx"] {
+            #expect(judge(Data((start + String(repeating: "\u{3042}", count: 1000)).utf8)) == .portal, "after \(start.count) bytes")
+        }
+        #expect(judge(Data()) == .unknown)
+    }
 }
 
 @Suite struct EchoJudgeTests {

@@ -276,8 +276,9 @@ struct HTTPReply {
     var status: Int?
     var body = Data()
 
-    /// The first `limit` bytes. A body that is not valid UTF-8 reads as empty.
-    func text(limit: Int = .max) -> String { String(data: body.prefix(limit), encoding: .utf8) ?? "" }
+    /// The first `limit` bytes. Whatever is not UTF-8 is replaced. A page in another encoding, or
+    /// one that the limit cuts inside a character, must not read as empty.
+    func text(limit: Int = .max) -> String { String(decoding: body.prefix(limit), as: UTF8.self) }
 }
 
 /// Why a connection could not be made, or broke. The codes are those of `NWError`.
