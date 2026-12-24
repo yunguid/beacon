@@ -125,6 +125,10 @@ say "the speed test"
 menu_opens 1; choose "Run speed test" 12; menu_picture speedtest; sleep 20; menu_picture speedtest-done; escape
 news 20
 
+say "the question about notifications"
+log show --last 9m --style compact --predicate 'process == "usernoted" AND eventMessage CONTAINS[c] "askpermissions"' 2>/dev/null | cut -c1-300 | head -n 30
+log show --last 9m --style compact --predicate 'process == "Beacon" AND subsystem == "com.apple.UserNotifications"' 2>/dev/null | cut -c1-240 | head -n 40
+
 say "what it costs"
 pid=$(pgrep -x Beacon)
 top -l 2 -s 30 -stats pid,command,cpu,idlew,power,threads,mem -pid "$pid" | grep -E "^PID|Beacon"
