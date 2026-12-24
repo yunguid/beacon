@@ -207,7 +207,7 @@ Beacon would rather say too little than too much:
 
 To turn all of them off, use **Options → Show notifications**. To turn off only the last kind, use **Options → Show weak Wi-Fi notifications**. What happens while they are off is not reported later.
 
-macOS asks once whether Beacon may send notifications. If you said no, **Options** shows **Notifications are blocked in System Settings…** while **Show notifications** is on. Click it to open the right page.
+macOS asks once whether Beacon may send notifications. If macOS blocks them, for example because you said no, **Options** shows **Notifications are blocked in System Settings…** while **Show notifications** is on. Click it to open the right page.
 
 ## On battery
 

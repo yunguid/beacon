@@ -129,7 +129,7 @@ The tests need local sockets and processes, so run them outside a strict sandbox
 - The ICMP tests ping `127.0.0.1` and the documentation address `192.0.2.1`, which never answers. That ping may leave the Mac.
 - The router protocol tests use sockets on the same Mac for DNS, TCP and DHCP replies.
 - `SystemConnectionTests` make real connections to small servers on the same Mac. They cover silence, a closed connection, an endless page, an unknown name and a certificate that nobody trusts.
-- The process tests start small helpers and look for leaks with `heap(1)`.
+- The process tests start small helpers and look for leaks with `heap(1)`. If you use `leaks Beacon` yourself: on a GitHub Mac with macOS 26 it found 19 KB that App Intents, a part of macOS, leaves behind at the start. The number did not grow.
 - `HistoryWindowTests` open the real history window for a moment.
 
 `ProbeRhythmTests` run the real scheduler, router session, health trackers and timer rules on a simulated clock and network. `ConnectionWatchTests` and `AlertPolicyTests` play written timelines and compare the full list of outages and alerts. When you change a rule for notifications, add the timeline that shows why. `AppSamplingTests` run the whole life of `nettop` against a small script.
@@ -263,7 +263,7 @@ If something differs from the text, write down the number of the check, the time
     grep heartbeat ~/Library/Logs/Beacon/Beacon.log | tail -n 1
     ```
 
-    In both lines, add the percentages behind `cpu` and `helpers_cpu`. The sum for Beacon is at most half of the sum for NetMenu. Then remove the copy. The records of NetMenu are in `~/Library/Logs/NetMenu` and `~/Library/Application Support/NetMenu`.
+    In both lines, add the percentages behind `cpu` and `helpers_cpu`. The sum for Beacon is at most half of the sum for NetMenu. On GitHub Macs, which have no Wi-Fi, it was 42% of it with macOS 26 and 29% with macOS 15. Then remove the copy. The records of NetMenu are in `~/Library/Logs/NetMenu` and `~/Library/Application Support/NetMenu`.
 
     ```bash
     git worktree remove --force ../netmenu
