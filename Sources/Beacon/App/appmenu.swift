@@ -208,8 +208,9 @@ extension AppDelegate: NSMenuDelegate {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .center
-        let credits = NSAttributedString(string: "Based on NetMenu by Nikita Sokolsky (MIT License)", attributes: [
-            .link: URL(string: "https://github.com/SokolskyNikita/mac-net-monitor-toolbar")!,
+        // The panel shows the credit to NetMenu as well. It comes from Info.plist.
+        let credits = NSAttributedString(string: "Beacon on GitHub", attributes: [
+            .link: URL(string: "https://github.com/yunguid/beacon")!,
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
             .paragraphStyle: paragraphStyle
         ])
