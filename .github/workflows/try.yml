@@ -377,3 +377,15 @@ jobs:
           make -C ../old app ARCHS=arm64 & make app ARCHS=arm64; wait
       - run: bash try/timeline.sh
         timeout-minutes: 20
+  headers:
+    if: contains(github.event.head_commit.message, '[headers]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          for path in "__down?bytes=0" "__down?bytes=100000" "__down?bytes=8000000"; do
+            echo "== GET $path"; curl -s --max-time 20 -D - -o /dev/null -H "Accept-Encoding: identity" "https://speed.cloudflare.com/$path"
+          done
+          head -c 100000 /dev/urandom > body
+          echo "== POST __up"; curl -s --max-time 20 -D - -o /dev/null -X POST -H "Content-Type: application/octet-stream" --data-binary @body "https://speed.cloudflare.com/__up"
+          echo "== GET __down on the host for HTTP/3"; curl -s --max-time 20 -D - -o /dev/null "https://h3.speed.cloudflare.com/__down?bytes=0" || echo "no answer"
