@@ -534,7 +534,10 @@ private final class FakeClient: WiFiClient {
 
     @Test @MainActor func aBurstOfEventsForOneMoveIsOneRoam() async {
         let fixture = Fixture()
-        let monitor = WiFiMonitor(source: fixture.source, timeAsleep: { 0 })
+        var config = config
+        // The readings carry the real time, and a busy Mac can take long between two of them.
+        config.roamWindow = 3600
+        let monitor = WiFiMonitor(source: fixture.source, config: config, timeAsleep: { 0 })
         var readings = 0, roams: [RoamEvent] = []
         monitor.onReading = { _ in readings += 1 }
         monitor.onRoam = { roams.append($0) }

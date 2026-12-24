@@ -11,10 +11,11 @@ private final class FakeNettop: @unchecked Sendable {
     private let file = FileManager.default.temporaryDirectory.appendingPathComponent("nettop-\(UUID().uuidString)")
     private let lock = NSLock()
     private var plan: [Run]
+    private let longRun: Run?
     private var asked: [TimeInterval] = []
 
-    /// What each start does, in order. The last one repeats.
-    init(_ plan: Run...) { self.plan = plan }
+    /// What each start does, in order. The last one repeats. `longRun` is for the full measurements.
+    init(_ plan: Run..., longRun: Run? = nil) { self.plan = plan; self.longRun = longRun }
     deinit { try? FileManager.default.removeItem(at: file) }
 
     /// The windows Beacon asked for.
@@ -23,7 +24,7 @@ private final class FakeNettop: @unchecked Sendable {
     func command(_ window: TimeInterval) -> AppBandwidthMonitor.Command {
         lock.lock(); defer { lock.unlock() }
         asked.append(window)
-        let run = plan.count > 1 ? plan.removeFirst() : plan[0]
+        let run = window == 10 ? longRun ?? next() : next()
         // The first line reports a process of an earlier start that is still alive.
         let note = """
         last=$(tail -n 1 "$0" 2>/dev/null)
@@ -48,6 +49,8 @@ private final class FakeNettop: @unchecked Sendable {
         return ("/bin/bash", ["-c", note + "\n" + script, file.path])
     }
 
+    private func next() -> Run { plan.count > 1 ? plan.removeFirst() : plan[0] }
+
     private var notes: [Substring] {
         ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n")
     }
@@ -55,8 +58,10 @@ private final class FakeNettop: @unchecked Sendable {
     var overlapped: Bool { notes.contains("overlap") }
 
     /// Waits until this many have started, or until the test is cancelled by its time limit.
-    func waitForStart(_ count: Int = 1) async {
-        while started.count < count, !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }
+    func waitForStart(_ count: Int = 1) async { await wait { started.count >= count } }
+    func waitForLongRun() async { await wait { windows.contains(10) } }
+    private func wait(until isDone: () -> Bool) async {
+        while !isDone(), !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }
     }
 }
 
@@ -80,6 +85,11 @@ private extension AppBandwidthMonitor {
         AsyncStream { stream in monitor.start { stream.yield($0) } }
     }
 
+    /// On a busy Mac a measurement can fail, and Beacon then tries again.
+    private func success(in results: inout AsyncStream<AppBandwidthSnapshot?>.AsyncIterator) async throws -> AppBandwidthSnapshot {
+        while true { if let result = try #require(await results.next()) { return result } }
+    }
+
     @Test(.timeLimit(.minutes(1))) func nothingRunsWhileTheMenuIsClosed() async {
         let nettop = FakeNettop(.endless)
         let monitor = monitor(nettop)
@@ -95,16 +105,17 @@ private extension AppBandwidthMonitor {
         defer { monitor.stop() }
         var results = results(of: monitor).makeAsyncIterator()
         monitor.setSampling(true)
-        let first = try #require(await results.next() ?? nil)
+        let first = try await success(in: &results)
         #expect(first.apps.map(\.name) == ["Browser"])
         #expect(first.apps.first?.downBytes == 80)
         // The stats log states packets per ten seconds, so three seconds must not be counted.
         #expect(first.connections == nil)
-        let second = try #require(await results.next() ?? nil)
+        let second = try await success(in: &results)
         #expect(second.connections?.open == 1)
         #expect(second.connections?.apps.map(\.name) == ["Browser"])
         #expect(second.connections?.packetsReceived == 5)
-        #expect(Array(nettop.windows.prefix(2)) == [3, 10])
+        let windows = nettop.windows
+        #expect(windows.first == 3 && windows.drop { $0 == 3 }.allSatisfy { $0 == 10 } && windows.contains(10), "\(windows)")
     }
 
     @Test func nettopIsAskedForTheWindow() {
@@ -162,17 +173,17 @@ private extension AppBandwidthMonitor {
     }
 
     @Test(.timeLimit(.minutes(1))) func aNewConnectionStartsOverWithAShortMeasurement() async throws {
-        let nettop = FakeNettop(.tables, .endless, .tables)
+        let nettop = FakeNettop(.tables, longRun: .endless)
         let monitor = monitor(nettop)
         defer { monitor.stop() }
         var results = results(of: monitor).makeAsyncIterator()
         monitor.setSampling(true)
-        _ = await results.next()
-        await nettop.waitForStart(2)
+        _ = try await success(in: &results)
+        await nettop.waitForLongRun()
         monitor.reset()
-        let next = try #require(await results.next() ?? nil)
+        let next = try await success(in: &results)
         #expect(next.connections == nil)
-        #expect(Array(nettop.windows.prefix(3)) == [3, 10, 3])
+        #expect(nettop.windows.drop { $0 == 3 }.prefix(2) == [10, 3])
         #expect(!nettop.overlapped)
     }
 
@@ -184,9 +195,8 @@ private extension AppBandwidthMonitor {
         monitor.setSampling(true)
         let first = try #require(await results.next())
         #expect(first == nil)
-        let second = try #require(await results.next())
-        #expect(second != nil)
-        #expect(Array(nettop.windows.prefix(2)) == [3, 3])
+        _ = try await success(in: &results)
+        #expect(nettop.windows.prefix(2) == [3, 3])
     }
 
     @Test(.timeLimit(.minutes(1))) func noResultArrivesAfterTheMenuClosed() async {

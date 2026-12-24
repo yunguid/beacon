@@ -19,7 +19,8 @@ import Testing
         var secondsOfStats: [Double?] { statsLines.map { $0["secs"] as? Double } }
     }
 
-    private let start = BandwidthClock.now()
+    /// A whole number, so that sums with it are exact.
+    private let start = BandwidthClock.now().rounded(.down)
     private let wifi = Identity(iface: "en0", type: NetType.wifi, network: "Example Network", bssid: "02:00:00:00:00:01",
                                 router: "192.0.2.1", rssi: -55, noise: -90, txRate: 400, channel: 44)
 
