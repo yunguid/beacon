@@ -168,7 +168,7 @@ struct ConnectionWatch {
         policy.settle(after: .networkChange)
         isOffline = identity.type == NetType.offline
         guard !isOffline else {
-            if policy.hasSeenLink { outages.linkLost(at: date) }
+            outages.linkLost(at: date)
             return Output()
         }
         // The radio was read before this link was there.
@@ -308,6 +308,7 @@ struct OutageLog {
     ///   - works: the answer of the rule that the alerts follow, see `AlertPolicy.internetWorks`.
     ///   - radioReadAt: time of the newest Wi-Fi reading that this answer is based on.
     mutating func update(works: Bool?, isOffline: Bool, location: FaultLocation, radioReadAt: Date?, at date: Date) -> [HistoryEvent] {
+        if isOffline { linkLost(at: date) }
         switch link {
         case .lost(let lostAt) where !isOffline:
             // Back on the same network. Short outages count too.

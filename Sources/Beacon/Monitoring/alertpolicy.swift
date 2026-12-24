@@ -196,8 +196,6 @@ struct AlertPolicy {
     private(set) var internetWorks: Bool?
     /// No wake notice has come since the sleep notice.
     var isAsleep: Bool { asleepFor != nil }
-    /// There was a link since launch or wake, so one can be lost.
-    var hasSeenLink: Bool { link != .notSeen }
 
     private var drops: [TimeInterval] = []
     private var sent: [TimeInterval] = []
