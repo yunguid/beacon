@@ -42,11 +42,11 @@ The rows from top to bottom:
 
 ### Where a problem is
 
-The first row says whether there is a problem, where it probably is and what you can try. The small print below it shows the measurements behind the answer:
+The first row says whether there is a problem, where it probably is and what you can try. The small print below it shows the measurements behind the answer. It names the noise of the radio only when noise makes the [rating of the signal](#wi-fi) Fair or Weak:
 
 ```text
 The Wi-Fi signal is weak. Move closer to the router.
-Internet loss 12% · Router loss 10% · Signal -80 dBm, noise -92 dBm
+Internet loss 12% · Router loss 10% · Signal -80 dBm
 ```
 
 | The row begins with | What it means |

@@ -25,6 +25,12 @@ P
   pkill -x loctest; sleep 0.7
 }
 sudo killall usernoted 2>/dev/null
+say "the part of macOS that asks"
+domain="gui/$(id -u)"; label=com.apple.CoreLocationAgent
+plutil -p /System/Library/LaunchAgents/$label.plist 2>&1 | head -n 30
+launchctl print "$domain/$label" 2>&1 | grep -E "state|pid|runs|exit|path|reason|not find" | head -n 12; pgrep -lf CoreLocationAgent || echo "it does not run"
+launchctl kickstart -k -p "$domain/$label" 2>&1; sleep 3; pgrep -lf CoreLocationAgent || echo "it still does not run"
+launchctl print "$domain/$label" 2>&1 | grep -E "state|pid|runs|exit|reason|not find" | head -n 12
 one regular-request
 one agent-request
 one agent-activate-request
@@ -44,6 +50,7 @@ menu_opens 3; $ui windows | grep -v -E "Dock|Wallpaper|Window Server|Control Cen
 $ui press "Allow" "OK"; sleep 1
 grep -E "location access|permission" "$log" | sed 's/^/LOG /'
 say "what locationd says"
+log show --start "$started" --style compact --predicate 'process == "CoreLocationAgent" OR (process == "locationd" AND eventMessage CONTAINS[c] "agent")' 2>/dev/null | cut -c1-330 | awk '!seen[substr($0, 40, 160)]++' | head -n 50
 sudo plutil -p /var/db/locationd/clients.plist | grep -E "loctest|beacon|Authori|Prompt|Hardened|Entitle" | cut -c1-200 | head -n 70
 log show --start "$started" --style compact --predicate '(process == "locationd" OR process == "CoreLocationAgent") AND (eventMessage CONTAINS[c] "loctest" OR eventMessage CONTAINS[c] "yunguid" OR eventMessage CONTAINS[c] "prompt")' 2>/dev/null | cut -c1-520 | grep -i -E "prompt|entitl|authoriz|dialog|refus|not in use|hardened" | awk '!seen[substr($0, 40, 200)]++' | head -n 60
 pkill -TERM -x Beacon

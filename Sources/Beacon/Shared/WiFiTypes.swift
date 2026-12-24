@@ -105,4 +105,6 @@ struct SignalQualityConfig: Equatable, Sendable {
 
 extension WiFiSample {
     var quality: SignalQuality? { SignalQuality.rate(rssi: rssi, noise: noise) }
+    /// Whether noise lowers the rating. Otherwise it comes from the signal alone.
+    var isNoisy: Bool { quality != SignalQuality.rate(rssi: rssi, noise: nil) }
 }

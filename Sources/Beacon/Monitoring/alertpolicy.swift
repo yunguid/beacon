@@ -100,11 +100,9 @@ extension BeaconAlert {
     }
 
     static func weakWiFi(_ sample: WiFiSample) -> Self {
-        // Noise can only lower a rating. A signal that is weak without it is weak from distance or walls.
-        let isFaint = SignalQuality.rate(rssi: sample.rssi, noise: nil) == .weak
-        return Self(kind: .weakWiFi, title: "Weak Wi-Fi signal",
-                    body: (isFaint ? "The signal is weak in this place." : "Radio noise is too strong in this place.")
-                        + " Moving closer to the Wi-Fi router may help.")
+        Self(kind: .weakWiFi, title: "Weak Wi-Fi signal",
+             body: (sample.isNoisy ? "Radio noise is too strong in this place." : "The signal is weak in this place.")
+                + " Moving closer to the Wi-Fi router may help.")
     }
 
     /// "1 minute", "12 minutes", "2 hours 5 minutes".

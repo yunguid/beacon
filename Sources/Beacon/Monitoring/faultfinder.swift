@@ -257,7 +257,9 @@ enum FaultFinder {
         if let router = input.router { if let value = value(router) { lines.append("\(nearest) \(value)") } }
         else if input.internet != nil { lines.append("\(nearest) not measured") }
         if link(input) == .wifi, let sample = input.wifi?.sample, let rssi = sample.rssi {
-            lines.append("Signal \(rssi) dBm" + (sample.noise.map { ", noise \($0) dBm" } ?? ""))
+            // The Wi-Fi row always has the noise. Here it counts only when it spoils a good signal.
+            let isSpoiled = sample.isNoisy && sample.quality.map { $0 < .good } == true
+            lines.append("Signal \(rssi) dBm" + (isSpoiled ? sample.noise.map { ", noise \($0) dBm" } ?? "" : ""))
         }
         return lines
     }

@@ -176,7 +176,10 @@ final class MenuReadoutView: NSView {
         setAccessibilityLabel(content.title)
         heading.stringValue = content.heading
         value.stringValue = content.value
-        detail.stringValue = content.detail
+        // Each value of the evidence stays on one line.
+        detail.stringValue = kind == .diagnosis
+            ? content.detail.replacingOccurrences(of: " ", with: "\u{A0}").replacingOccurrences(of: "·\u{A0}", with: "· ")
+            : content.detail
         heading.font = .systemFont(ofSize: 12, weight: .medium)
         heading.textColor = .secondaryLabelColor
         value.textColor = .labelColor
@@ -205,7 +208,8 @@ final class MenuReadoutView: NSView {
         let textWidth = Self.width - 28
         let height: CGFloat
         if kind.isHealth {
-            height = 28 + textHeight(detail, width: textWidth)
+            let details = textHeight(detail, width: textWidth)
+            height = details == 0 ? 24 : 28 + details
         } else if kind == .diagnosis {
             height = 8 + textHeight(value, width: textWidth) + textHeight(detail, width: textWidth)
         } else if kind.isDetailed {
@@ -233,7 +237,7 @@ final class MenuReadoutView: NSView {
             heading.frame = NSRect(x: inset, y: 3, width: contentWidth - valueWidth - 5, height: 20)
             // One point lower, because the font is one point smaller. Both texts then stand on one line.
             value.frame = NSRect(x: bounds.width - inset - valueWidth, y: 4, width: valueWidth, height: 20)
-            detail.frame = NSRect(x: inset, y: 24, width: contentWidth, height: bounds.height - 28)
+            detail.frame = NSRect(x: inset, y: 24, width: contentWidth, height: max(0, bounds.height - 28))
         } else if kind == .diagnosis {
             let summaryHeight = textHeight(value, width: contentWidth)
             heading.frame = .zero

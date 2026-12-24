@@ -198,3 +198,40 @@ jobs:
       - run: make launch-check
         if: ${{ !cancelled() }}
         timeout-minutes: 5
+  about:
+    if: contains(github.event.head_commit.message, '[about]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash try/pretend.sh
+      - run: make app ARCHS=$(uname -m)
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/about.sh
+        timeout-minutes: 14
+      - run: bash try/loctest.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+  shots:
+    if: contains(github.event.head_commit.message, '[shots]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash try/pretend.sh
+      - run: make app ARCHS=$(uname -m)
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/pictures.sh
+        timeout-minutes: 12

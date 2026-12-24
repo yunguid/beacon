@@ -17,6 +17,7 @@ swiftc try/screen.swift -o /tmp/screen && /tmp/screen; sleep 3
 mkdir -p "$data"; python3 try/calm.py "$data"; wc -l "$data"/*
 
 say "start"
+echo "on Example_Network 02:00:00:00:00:01 -53 -92 1200 149 3 2 6" > /tmp/wifi.txt
 open Beacon.app; sleep 4
 for i in 1 2 3; do $ui press "Allow While Using App" "Allow Once" "Allow" "OK"; sleep 1.5; done
 menu_opens 1; choose "History…" 3; choose "Last day" 3
@@ -27,6 +28,12 @@ osascript -e 'tell application "System Events" to tell appearance preferences to
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'; sleep 2
 $ui key 13 cmd; sleep 12
 menu_opens 5; shoot menu; screen everything; escape
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 2
+menu_opens 5; shoot menu-night; escape
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'; sleep 1
+echo "on Example_Network 02:00:00:00:00:01 -52 -60 1200 149 3 2 6" > /tmp/wifi.txt; sleep 14
+menu_opens 3; shoot menu-noisy; escape
+echo "on Example_Network 02:00:00:00:00:01 -53 -92 1200 149 3 2 6" > /tmp/wifi.txt
 
 say "the internet goes away behind the router"
 eval "$(grep '^echo "block drop' try/look.sh)"

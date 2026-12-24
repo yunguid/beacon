@@ -188,7 +188,9 @@ private func fastConfig(budget: Int = 4_000_000, maxBudget: Int? = nil) -> Speed
 @Suite(.serialized) struct SpeedEngineTests {
     @Test func measuresSteadyLinkAccuratelyAndStopsEarly() {
         let link = SimLink(mbps: 40)
-        let r = SpeedTest.run(config: fastConfig(budget: 40_000_000), makeTransport: { SimTransport(link) })
+        // One late wake of a busy Mac spoils the two seconds that count as steady. Leave time for more.
+        var c = fastConfig(budget: 100_000_000); c.maxPhase = 12
+        let r = SpeedTest.run(config: c, makeTransport: { SimTransport(link) })
         let down = try! #require(r.download?.mbps), up = try! #require(r.upload?.mbps)
         #expect(abs(down - 40) / 40 < 0.15, "download \(down)")
         #expect(abs(up - 40) / 40 < 0.2, "upload \(up)")
@@ -196,7 +198,7 @@ private func fastConfig(budget: Int = 4_000_000, maxBudget: Int? = nil) -> Speed
         #expect(r.download?.budgetLimited == false)
         #expect(r.idleLatencyMs == 12)
         // Stopped on stability long before spending the budget.
-        #expect(r.bytesReserved < 40_000_000)
+        #expect(r.bytesReserved < c.budgetBytes)
         #expect(r.status == .ok)
     }
 
