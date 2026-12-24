@@ -118,9 +118,13 @@ private func reply(id: UInt16, seq: UInt16, payload: [UInt8]) -> [UInt8] {
         #expect(echo.hops == 0)
     }
 
+    /// Other tests start helpers at the same time. One ping during which none started is proof enough.
     @Test func probesLaunchNoProcesses() {
-        let before = HelperPIDs.shared.count
-        for _ in 0..<5 { _ = Latency.ping("127.0.0.1", timeoutMs: 1000) }
-        #expect(HelperPIDs.shared.count == before)
+        let quiet = (0..<100).contains { _ in
+            let before = HelperPIDs.shared.count
+            _ = Latency.ping("127.0.0.1", timeoutMs: 100)
+            return HelperPIDs.shared.count == before
+        }
+        #expect(quiet)
     }
 }

@@ -10,6 +10,11 @@ import Testing
                                ipv6: Dictionary(uniqueKeysWithValues: sites.map { ($0, ipv6) }))
     }
 
+    /// However long it takes on a busy Mac. If it never happens, the time limit ends the test.
+    @MainActor private func until(_ happened: () -> Bool) async throws {
+        while !happened() { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
     private func calibrated() -> LiveHealthTracker {
         var health = LiveHealthTracker()
         for at in [0.0, 3, 6] { health.recordFallback(20, at: at) }
@@ -154,7 +159,7 @@ import Testing
         #expect(health.report(now: 4)?.ipv4Unavailable == true)
     }
 
-    @Test @MainActor func schedulerChecksBothFamiliesAndRetriesIPv4Failure() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func schedulerChecksBothFamiliesAndRetriesIPv4Failure() async throws {
         let failing = Locked(true)
         let transport = LiveProbes.Transport(ping: { _, _ in .reply(.init(ms: 20, hops: 12)) },
             website: { _, family in
@@ -169,20 +174,14 @@ import Testing
                                 router: nil, rssi: nil, noise: nil, txRate: nil, channel: nil)
         let now = HealthTracker.now()
         probes.poll(identity: identity, epoch: 1, paused: false, now: now)
-        for _ in 0..<100 {
-            if rounds.count == 1 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(rounds.count == 1)
+        try await until { rounds.count == 1 }
         #expect(rounds.first?.status(for: .ipv4) == .unreachable)
         #expect(rounds.first?.status(for: .ipv6) == .reachable)
         failing.set(false)
         probes.poll(identity: identity, epoch: 1, paused: false, now: now + 3)
-        for _ in 0..<100 {
-            if rounds.count == 2 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(rounds.count == 2) // IPv6 success must not switch to the healthy 15-second cadence.
+        // IPv6 success must not switch to the healthy 15-second cadence.
+        try #require(probes.websitesStarted == now + 3)
+        try await until { rounds.count == 2 }
         #expect(rounds.last?.status(for: .ipv4) == .reachable)
     }
 
@@ -217,14 +216,14 @@ import Testing
         #expect(health.latencyReadings(now: 25) == [40, 40, 40])
     }
 
-    @Test @MainActor func IPv6StartsWhileIPv4IsBlockedAndOldRepliesCannotSurviveSwitchingBack() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func IPv6StartsWhileIPv4IsBlockedAndOldRepliesCannotSurviveSwitchingBack() async throws {
         let gate = DispatchSemaphore(value: 0)
         defer { for _ in Latency.icmpTargets { gate.signal() } }
         let recovered = Locked(false), blocked = Locked(0), finished = Locked(0)
         let transport = LiveProbes.Transport(ping: { host, _ in
             if !host.contains(":"), !recovered.value {
                 blocked.mutate { $0 += 1 }
-                _ = gate.wait(timeout: .now() + 5)
+                _ = gate.wait(timeout: .now() + 60)
                 finished.mutate { $0 += 1 }
                 return .reply(.init(ms: 999, hops: 12))
             }
@@ -242,38 +241,21 @@ import Testing
                                 router: nil, rssi: nil, noise: nil, txRate: nil, channel: nil)
         let now = HealthTracker.now()
         probes.poll(identity: identity, epoch: 1, paused: false, now: now)
-        for _ in 0..<100 {
-            if families == [.ipv6] && blocked.value == Latency.icmpTargets.count { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { !families.isEmpty && blocked.value == Latency.icmpTargets.count }
         #expect(families == [.ipv6])
-        #expect(blocked.value == Latency.icmpTargets.count)
         probes.poll(identity: identity, epoch: 1, paused: false, now: now + 1)
-        for _ in 0..<100 {
-            if replies.count == Latency.icmp6Targets.count { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(replies.count == Latency.icmp6Targets.count)
+        try await until { replies.count == Latency.icmp6Targets.count }
         #expect(replies.allSatisfy { $0.0 == .ipv6 && $0.1 == 20 })
         recovered.set(true)
         probes.poll(identity: identity, epoch: 1, paused: false, now: now + 3)
-        for _ in 0..<100 {
-            if families == [.ipv6, .ipv4] { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { families.count == 2 }
         #expect(families == [.ipv6, .ipv4])
         for _ in Latency.icmpTargets { gate.signal() }
-        for _ in 0..<100 {
-            if finished.value == Latency.icmpTargets.count { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { finished.value == Latency.icmpTargets.count }
         try await Task.sleep(for: .milliseconds(20))
         #expect(!replies.contains { $0.1 == 999 })
         probes.poll(identity: identity, epoch: 1, paused: false, now: now + 4)
-        for _ in 0..<100 {
-            if replies.contains(where: { $0.0 == .ipv4 }) { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { replies.contains { $0.0 == .ipv4 } }
         #expect(replies.contains { $0.0 == .ipv4 && $0.1 == 40 })
         #expect(!replies.contains { $0.1 == 999 })
     }
@@ -410,7 +392,7 @@ import Testing
         #expect(Latency.trace6Hosts.allSatisfy { $0.hasPrefix("2606:4700:4700:") })
     }
 
-    @Test @MainActor func ipv6HTTPSFallbackDoesNotWaitForOldIPv4Fallback() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func ipv6HTTPSFallbackDoesNotWaitForOldIPv4Fallback() async throws {
         let gate = DispatchSemaphore(value: 0)
         defer { gate.signal() }
         let v6Ready = Locked(false), calls = Locked<[IPVersion]>([])
@@ -418,10 +400,12 @@ import Testing
             .init(outcome: family == .ipv6 && v6Ready.value ? .ok : .failed("no route"), seconds: 0)
         }, portal: { .unknown }, fallback: { family in
             calls.mutate { $0.append(family) }
-            if family == .ipv4 { _ = gate.wait(timeout: .now() + 5) }
+            if family == .ipv4 { _ = gate.wait(timeout: .now() + 60) }
             return family == .ipv6 ? 25 : 999
         })
-        let probes = LiveProbes(transport: transport)
+        // Its own clock, because the fallback waits some seconds after the change of family.
+        let now = HealthTracker.now(), clock = Locked(now)
+        let probes = LiveProbes(transport: transport, clock: { clock.value })
         var selected = IPVersion.ipv4
         var results: [(IPVersion, Double?)] = []
         var websiteRounds = 0
@@ -432,24 +416,18 @@ import Testing
         }
         let identity = Identity(iface: nil, type: NetType.offline, network: nil, bssid: nil,
                                 router: nil, rssi: nil, noise: nil, txRate: nil, channel: nil)
-        let now = HealthTracker.now()
-        probes.poll(identity: identity, epoch: 1, paused: false, now: now)
+        func poll(at time: TimeInterval) {
+            clock.set(time)
+            probes.poll(identity: identity, epoch: 1, paused: false, now: time)
+        }
+        poll(at: now)
         // The next round can only start once this one has reported, however busy the machine is.
-        for _ in 0..<200 where websiteRounds == 0 { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(websiteRounds == 1)
+        try await until { websiteRounds == 1 }
         v6Ready.set(true)
-        probes.poll(identity: identity, epoch: 1, paused: false, now: now + 9)
-        for _ in 0..<100 {
-            if selected == .ipv6 && calls.value.contains(.ipv4) { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(selected == .ipv6)
-        #expect(calls.value.contains(.ipv4))
-        probes.poll(identity: identity, epoch: 1, paused: false, now: now + 18)
-        for _ in 0..<100 {
-            if !results.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        poll(at: now + 9)
+        try await until { selected == .ipv6 && calls.value.contains(.ipv4) }
+        poll(at: now + 18)
+        try await until { !results.isEmpty }
         #expect(calls.value.contains(.ipv6))
         #expect(results.count == 1)
         #expect(results.first?.0 == .ipv6)

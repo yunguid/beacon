@@ -118,6 +118,9 @@ import Testing
         #expect(good.ending == .complete && good.status == 200 && good.text() == "two\nlines\n")
         #expect(reply(.exited(6)).ending == .unresolved("curl 6 unresolved"))
         #expect(reply(.exited(28)).ending == .failed("curl 28"))
+        // A DNS server that never answers, and then a site that does not.
+        #expect(reply(.exited(28), stderr: "curl: (28) Resolving timed out after 8002 milliseconds").ending == .unresolved("curl 28 unresolved"))
+        #expect(reply(.exited(28), stderr: "curl: (28) Connection timed out after 8002 milliseconds").ending == .failed("curl 28"))
         #expect(reply(.exited(60)).ending == .failed("curl 60"))
         #expect(reply(.exited(63), "part\n200").ending == .tooLarge)
         #expect(reply(.exited(23)).ending == .unmeasured("curl 23 local: "))
@@ -216,6 +219,18 @@ import Testing
     @Test func aLongPageIsJudgedByItsStart() {
         let page = Data(("<html>" + String(repeating: "x", count: 3000)).utf8) + Data([0xff])
         #expect(Latency.judgePortal(HTTPReply(ending: .complete, status: 200, body: page)) == .portal)
+    }
+
+    /// Hotels write their login pages in every language and encoding.
+    @Test func aLoginPageCanHaveAnyEncoding() {
+        func judge(_ body: Data) -> Latency.Captive { Latency.judgePortal(HTTPReply(ending: .complete, status: 200, body: body)) }
+        // "Gäste" in Latin-1. No UTF-8 text has this byte in this place.
+        #expect(judge(Data("<html>G".utf8) + [0xe4] + Data("ste".utf8)) == .portal)
+        // Each character has three bytes, so in two of these pages the part that is examined ends inside one.
+        for start in ["", "x", "xx"] {
+            #expect(judge(Data((start + String(repeating: "\u{3042}", count: 1000)).utf8)) == .portal, "after \(start.count) bytes")
+        }
+        #expect(judge(Data()) == .unknown)
     }
 }
 

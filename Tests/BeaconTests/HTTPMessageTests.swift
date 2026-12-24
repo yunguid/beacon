@@ -277,6 +277,8 @@ private struct Script {
     var direct: Bool? = true
     /// One answer for each `receive`. After the last one there is silence.
     var replies: [HTTPConnectionEvent] = []
+    /// The connection broke, and the state handler hears of it before `receive` answers.
+    var broken: ConnectionFault?
     /// Answers within the call instead of after it, so that a short deadline always comes last.
     var atOnce = false
 }
@@ -301,24 +303,28 @@ private final class ScriptedConnection: HTTPConnection, @unchecked Sendable {
     }
     func checkRoute() { answer(.checkRoute, with: script.direct.map { [.route(direct: $0)] } ?? []) }
     func send(_ data: Data) { answer(.send(String(decoding: data, as: UTF8.self)), with: []) }
-    func receive(atMost count: Int) { answer(.receive, with: script.replies.isEmpty ? [] : [script.replies.removeFirst()]) }
+    func receive(atMost count: Int) {
+        let reply = script.replies.isEmpty ? [] : [script.replies.removeFirst()]
+        answer(.receive, with: (script.broken.map { [.fault($0)] } ?? []) + reply)
+    }
     /// Like the real one, it still answers a pending `receive`, and may report once more.
     func cancel(graceful: Bool) {
         answer(.cancel(graceful: graceful), with: [.received(nil, end: false, fault: .posix(ECANCELED)), .fault(.posix(ECANCELED)), .ready])
     }
 }
 
-/// A fetch that does not depend on the proxy settings of the Mac that runs the tests.
+/// A fetch that does not depend on the proxy settings and the DNS server of the Mac that runs the tests.
 private func testFetch(grace: TimeInterval = 20, connect: @escaping (HTTPRequest, IPVersion?) -> HTTPConnection?) -> HTTPFetch {
     var fetch = HTTPFetch()
-    fetch.grace = grace; fetch.proxyIsConfigured = { false }; fetch.connect = connect
+    fetch.grace = grace; fetch.proxyIsConfigured = { false }; fetch.nameResolves = { _, _, _ in true }; fetch.connect = connect
     return fetch
 }
 
 /// Runs one scripted fetch. Whatever happened, the connection must have been cancelled once, as
 /// the last call, and nothing may still hold it.
 private func fetch(_ script: Script, family: IPVersion? = .ipv4, timeout: TimeInterval = 20, grace: TimeInterval = 20,
-                   canOpenSocket: Bool = true, sourceLocation: SourceLocation = #_sourceLocation) throws -> (reply: HTTPReply, calls: [Call]) {
+                   canOpenSocket: Bool = true, nameResolves: @escaping (String, IPVersion?, TimeInterval) -> Bool = { _, _, _ in true },
+                   sourceLocation: SourceLocation = #_sourceLocation) throws -> (reply: HTTPReply, calls: [Call]) {
     let request = try #require(HTTPRequest("https://example.com/page", headers: ["Accept: */*"]))
     let calls = Locked<[Call]>([]), queue = DispatchQueue(label: "test.http")
     weak var left: ScriptedConnection?
@@ -327,7 +333,7 @@ private func fetch(_ script: Script, family: IPVersion? = .ipv4, timeout: TimeIn
         left = connection
         return connection
     }
-    fetch.queue = queue; fetch.canOpenSocket = { canOpenSocket }
+    fetch.queue = queue; fetch.canOpenSocket = { canOpenSocket }; fetch.nameResolves = nameResolves
     let reply = fetch.run(request, family: family, timeout: timeout)
     queue.sync {}; queue.sync {}
     #expect(left == nil, "the connection is still held", sourceLocation: sourceLocation)
@@ -369,6 +375,44 @@ private func received(_ text: String?, end: Bool = false, fault: ConnectionFault
         let (reply, _) = try fetch(Script(onStart: onStart, atOnce: true), timeout: 0.05)
         #expect(reply.ending == .failed("timed out") && reply.status == nil)
         #expect(Date().timeIntervalSince(started) < 10)
+    }
+
+    /// While a DNS server does not answer, the system reports nothing. A site that does not answer looks the same.
+    @Test(arguments: [nil, .ipv4, .ipv6] as [IPVersion?]) func aNameWithoutAnAnswerIsUnresolved(family: IPVersion?) throws {
+        let asked = Locked<[String]>([])
+        func ending(nameResolves: Bool) throws -> HTTPReply.Ending {
+            try fetch(Script(onStart: []), family: family, timeout: 0.05, nameResolves: { host, family, limit in
+                asked.mutate { $0.append("\(host) \(family?.rawValue ?? "any") \(limit)") }
+                return nameResolves
+            }).reply.ending
+        }
+        #expect(try ending(nameResolves: false) == .unresolved("no DNS answer"))
+        #expect(try ending(nameResolves: true) == .failed("timed out"))
+        #expect(asked.value == Array(repeating: "example.com \(family?.rawValue ?? "any") 1.0", count: 2))
+    }
+
+    /// The question can take a second, so it is asked only where it can change the result.
+    @Test func theNameIsAskedForOnlyAfterSilence() throws {
+        func ending(_ script: Script, canOpenSocket: Bool = true) throws -> HTTPReply.Ending {
+            try fetch(script, timeout: 0.05, canOpenSocket: canOpenSocket, nameResolves: { _, _, _ in Issue.record("must not ask"); return false }).reply.ending
+        }
+        #expect(try ending(Script(replies: [received(Self.page)], atOnce: true)) == .complete)
+        #expect(try ending(Script(onStart: [.fault(.posix(ECONNREFUSED))], atOnce: true)) == .failed("Connection refused"))
+        #expect(try ending(Script(onStart: [.fault(.dns(-65554))], atOnce: true)) == .unresolved("unresolved DNS -65554"))
+        #expect(try ending(Script(atOnce: true)) == .failed("timed out"))
+        #expect(try ending(Script(direct: nil, atOnce: true)) == .unmeasured("no connection report"))
+        #expect(try ending(Script(onStart: []), canOpenSocket: false) == .unmeasured("cannot open a socket"))
+    }
+
+    /// This decides whether the user is told to look at the DNS server or that the internet is down.
+    @Test(arguments: [true, false]) func aSilentDNSServerIsNotADeadConnection(nameResolves: Bool) throws {
+        var checks = IPWebsiteChecks()
+        for family in IPVersion.allCases {
+            let reply = try fetch(Script(onStart: []), family: family, timeout: 0.05, nameResolves: { _, _, _ in nameResolves }).reply
+            for site in Latency.InternetSite.allCases { checks.record(Latency.judge(reply, from: site, seconds: 1), site: site, family: family) }
+            #expect(checks.status(for: family) == .unreachable)
+        }
+        #expect(checks.dnsFailed == !nameResolves)
     }
 
     /// Part of a login page is enough to recognize it.
@@ -437,6 +481,19 @@ private func received(_ text: String?, end: Bool = false, fault: ConnectionFault
         #expect(try fetch(Script(replies: [received(Self.page, fault: .posix(ECONNRESET))])).reply.ending == .complete)
         #expect(try fetch(Script(replies: [received(nil, end: true)])).reply.ending == .failed("no reply"))
         #expect(try fetch(Script(replies: [received("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello", end: true)])).reply.ending == .failed("reply cut short"))
+    }
+
+    /// A login page with a reset right behind it is still a login page.
+    @Test func aPageThatCameBeforeAResetIsKept() throws {
+        let page = "HTTP/1.1 200 OK\r\nContent-Length: 900\r\n\r\n<html>Welcome", reset = ConnectionFault.posix(ECONNRESET)
+        for replies in [[received(page, fault: reset)], [received(page), received(nil, fault: reset)]] {
+            let (reply, _) = try fetch(Script(replies: replies, broken: reset))
+            #expect(reply.ending == .failed("Connection reset by peer") && reply.status == 200 && reply.text() == "<html>Welcome")
+            #expect(Latency.judgePortal(reply) == .portal)
+        }
+        #expect(try fetch(Script(replies: [received(Self.page)], broken: reset)).reply.ending == .complete)
+        let nothing = try fetch(Script(replies: [received(nil, fault: reset)], broken: reset)).reply
+        #expect(nothing.ending == .failed("Connection reset by peer") && nothing.status == nil)
     }
 
     @Test func aBadOrHugeReplyEndsTheFetch() throws {
@@ -546,7 +603,7 @@ private func received(_ text: String?, end: Bool = false, fault: ConnectionFault
         #expect(try pastLookup(.posix(EHOSTUNREACH)))
         // On IPv4 the same errors keep their own name, and so do errors after connecting.
         #expect(ConnectionFault.posix(ENETDOWN).ending(connecting: .ipv4) == .failed("Network is down"))
-        let lost = try fetch(Script(onStart: [.ready, .fault(.posix(ENETDOWN))], atOnce: true), family: .ipv6).reply
+        let lost = try fetch(Script(replies: [received(nil, fault: .posix(ENETDOWN))]), family: .ipv6).reply
         #expect(lost.ending == .failed("Network is down"))
     }
 }
@@ -685,6 +742,31 @@ private final class LoopbackServer {
         #expect(none.ending == .failed("no reply") && none.status == nil)
     }
 
+    /// While the fetch reads, it hears of a reset only through `receive`. That must not take until the deadline.
+    @Test func aResetWhileReadingIsSeenAtOnce() throws {
+        let page = "HTTP/1.1 200 OK\r\nContent-Length: 900\r\n\r\n<html>Welcome", left = Locked(["", page])
+        let server = try LoopbackServer { client in
+            _ = LoopbackServer.readRequest(client)
+            var next = ""
+            left.mutate { next = $0.removeFirst() }
+            LoopbackServer.write(next, to: client)
+            // Closing a connection that must not linger resets it.
+            var reset = linger(l_onoff: 1, l_linger: 0)
+            setsockopt(client, SOL_SOCKET, SO_LINGER, &reset, socklen_t(MemoryLayout<linger>.size))
+        }
+        defer { server.stop() }
+        let started = Date(), nothing = try get(server.port), withPage = try get(server.port)
+        for reply in [nothing, withPage] {
+            guard case .failed(let why) = reply.ending, why != "timed out" else { Issue.record("\(reply)"); continue }
+        }
+        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(nothing.status == nil)
+        // The system may drop a page that it has not handed over yet. Then the check just knows nothing.
+        withKnownIssue("The system dropped the page", isIntermittent: true) {
+            #expect(Latency.judgePortal(withPage) == .portal)
+        }
+    }
+
     @Test func anEndlessPageIsStopped() throws {
         let stopped = DispatchSemaphore(value: 0)
         let server = try LoopbackServer { client in
@@ -713,6 +795,19 @@ private final class LoopbackServer {
         if case .unresolved = ending { return }
         // Without any network the system does not get as far as asking for the name.
         #expect(ending == .failed("Network is down"))
+    }
+
+    /// Every Mac knows an address in both families for itself, also without a network.
+    @Test func theSystemSaysWhichNamesResolve() {
+        for family in [nil, IPVersion.ipv4, .ipv6] {
+            #expect(HTTPFetch.nameResolves("localhost", family: family, limit: 20), "\(family.map(\.rawValue) ?? "any")")
+        }
+    }
+
+    @Test(.enabled(if: SystemConnectionTests.isUnknown("beacon-test.invalid"))) func theWaitForANameHasALimit() {
+        let started = Date()
+        #expect(!HTTPFetch.nameResolves("beacon-test.invalid", family: nil, limit: 0.3))
+        #expect(Date().timeIntervalSince(started) < 10)
     }
 
     /// A login page that answers for a site over TLS has a certificate that nobody trusts. The
