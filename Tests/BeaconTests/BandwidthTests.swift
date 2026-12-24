@@ -202,6 +202,54 @@ private func expectApproximatelyEqual(_ actual: Double, _ expected: Double) {
         #expect(tracker.display.up == 600)
     }
 
+    /// The background tick is planned every five seconds and comes up to seven seconds apart.
+    @Test(arguments: [4.6, 5, 6, 7.4]) func slowTicksAreSamplesAndEachOneUpdatesTheDisplay(spacing: Double) {
+        var tracker = BandwidthTracker(counters: counters(0, 0), at: 0)
+        for tick in 1...10 {
+            #expect(tracker.record(counters(UInt64(tick * 7_400), UInt64(tick * 740)), at: Double(tick) * spacing, interval: 5)
+                    == .displayUpdated)
+            expectApproximatelyEqual(tracker.display.down, 7_400 / spacing)
+        }
+        expectApproximatelyEqual(tracker.window.average.down, 7_400 / spacing)
+        expectApproximatelyEqual(tracker.window.average.up, 740 / spacing)
+        // The peak is the highest average between two ticks, not a one-second rate.
+        expectApproximatelyEqual(tracker.peak.down, 7_400 / spacing)
+    }
+
+    @Test func oneMissedSlowTickIsNotSleepButALongerGapIs() {
+        var tracker = BandwidthTracker(counters: counters(0, 0), at: 0)
+        #expect(tracker.record(counters(600, 60), at: 6, interval: 5) == .displayUpdated)
+        #expect(tracker.record(nil, at: 12.5, interval: 5) == .unavailable)
+        #expect(tracker.record(counters(1_900, 190), at: 19, interval: 5) == .displayUpdated)
+        #expect(tracker.current == BandwidthRates(down: 100, up: 10))
+        #expect(tracker.record(counters(90_000, 90_000), at: 35, interval: 5) == .gap(endedAt: 19))
+        #expect(tracker.window.seconds == 19)
+    }
+
+    @Test func aFasterTickDoesNotMistakeTheOldWaitForSleep() {
+        var tracker = BandwidthTracker(counters: counters(0, 0), at: 0)
+        _ = tracker.record(counters(600, 60), at: 6, interval: 5)
+        // The menu opens almost seven seconds after the last background tick.
+        #expect(tracker.record(counters(1_280, 128), at: 12.8, interval: 1) == .displayUpdated)
+        expectApproximatelyEqual(tracker.current.down, 100)
+        expectApproximatelyEqual(tracker.current.up, 10)
+        // From now on five seconds without a tick mean sleep again.
+        #expect(tracker.record(counters(1_380, 138), at: 13.8, interval: 1) == .sampled)
+        #expect(tracker.record(counters(9_000, 9_000), at: 19.8, interval: 1) == .gap(endedAt: 13.8))
+
+        // A change of network keeps the plan as well.
+        tracker = BandwidthTracker(counters: counters(0, 0), at: 0)
+        _ = tracker.record(counters(600, 60), at: 6, interval: 5)
+        tracker.resetConnection(counters: counters(0, 0), at: 6.5)
+        #expect(tracker.record(counters(600, 60), at: 12.5, interval: 1) != .gap(endedAt: 6.5))
+    }
+
+    @Test func aTickThatLandsALittleEarlyStillUpdatesTheDisplayOnTime() {
+        var tracker = BandwidthTracker(counters: counters(0, 0), at: 0)
+        for tick in 1...4 { #expect(tracker.record(counters(UInt64(tick * 100), 0), at: Double(tick)) == .sampled) }
+        #expect(tracker.record(counters(500, 0), at: 4.98) == .displayUpdated)
+    }
+
     @Test func resetWindowClearsOnlyLoggingValuesAndPreservesPendingDisplaySamples() {
         var tracker = BandwidthTracker(counters: counters(0, 0), at: 0)
         _ = tracker.record(counters(100, 50), at: 1)
