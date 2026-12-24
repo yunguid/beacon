@@ -67,10 +67,10 @@ Each of these answers a specific failure. They can change, but a change should a
 
 ### Where decisions live
 
-- Rules are in files that import only Foundation, and get the time as a value. Tests can then play a day in milliseconds, also on Linux. Files that need AppKit, Network.framework or UserNotifications stay thin, because nothing tests them well.
-- The reports for the internet and the router are computed once for each event. The menu, the fault finder, the history and the alerts share them, so they never contradict each other. One rule decides whether the internet is down.
+- Rules are in files that import only Foundation, so that [tests can play them](docs/ARCHITECTURE.md#how-a-measurement-travels). Files that need AppKit, Network.framework or UserNotifications stay thin, because nothing tests them well.
+- The reports for the internet and the router are computed once for each event. The menu, the history and the alerts then never contradict each other. One rule decides whether the internet is down.
 - Notifications say too little rather than too much. People switch off an app that warns too often. A new alert needs a timeline in `AlertPolicyTests` that shows how often it comes on a bad day.
-- Limits live in `Configuration`, so that tests replace a section instead of call sites. A type gets its section as a parameter.
+- Limits live in [`Configuration`](docs/DEVELOPMENT.md#configuration) and not at the call sites, so that tests can replace them.
 
 ## Known pitfalls
 

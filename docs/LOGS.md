@@ -167,6 +167,8 @@ A website or login page check says how it ended:
 | `this Mac stalled` | The check did not end 2 seconds after its deadline. | unmeasured |
 | `cannot force IP version`, `no connection report` | macOS did not do or say what the check needs. | unmeasured |
 
+If [`curl` runs a check](ARCHITECTURE.md#website-checks), the log has its exit code instead. `curl 28` is a timeout, and `curl 6 unresolved` is a name that did not resolve. Both count as failed. `curl hung` and a code with the word `local` count as unmeasured.
+
 ### Notifications
 
 | Line in the category `alert` | Meaning |

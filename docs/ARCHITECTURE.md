@@ -38,7 +38,7 @@ The decisions are in types that import only Foundation and get the time as a val
 - `RouteCache` keeps the answers of `route`, `netstat` and `ipconfig` while the default routes are unchanged. These helpers then do not run at every check of the network.
 - `FaultFinder` names a place for one set of measurements. `DiagnosisTracker` keeps the answer steady over time.
 - `AlertPolicy` decides which notifications to send. `BeaconAlert` has the texts, and `AlertSettings` the two choices of the user.
-- `ConnectionWatch` joins what the parts measure. It owns the `DiagnosisTracker`, the `HistoryAccumulator`, the `AlertPolicy` and the record of outages.
+- `ConnectionWatch` joins what the parts measure. It owns the `DiagnosisTracker`, the `HistoryAccumulator`, the `AlertPolicy` and the `OutageLog`, which finds out when an outage began and ended.
 - `SpeedTest` measures transfers within a data budget. `SpeedTransport` supplies one connection, and `URLSessionSpeedTransport` implements it.
 
 ### Support
@@ -73,7 +73,7 @@ The enums for protocols and outcomes are used in exhaustive switches on purpose.
 
 [HOW-IT-WORKS](HOW-IT-WORKS.md#website-checks) has the rules of a check. `httpmessage.swift` holds the request text, the reply parser, the deadline and the meaning of every error. `httpfetch.swift` holds what needs Network.framework, and decides nothing.
 
-URLSession is not used. It cannot force IPv4 or IPv6, and it may reuse a connection. No entitlement and no `Info.plist` key is needed. App Transport Security does not cover Network.framework, so plain HTTP to `captive.apple.com` is allowed.
+The HTTPS fallback over IPv4 and the speed test use URLSession. These checks do not, because it cannot force IPv4 or IPv6 and may reuse a connection. No entitlement and no `Info.plist` key is needed. App Transport Security does not cover Network.framework, so plain HTTP to `captive.apple.com` is allowed.
 
 - A request is HTTP/1.1 with `Connection: close`, `Cache-Control: no-cache` and `Accept-Encoding: identity`. A random number in the address keeps caches out.
 - Website checks send `User-Agent: Mozilla/5.0 (compatible; Beacon)`. The login page check sends `CaptiveNetworkSupport/1.0 wispr`, as macOS does.
@@ -96,6 +96,8 @@ The first case may be more careful than necessary. To find out, build once with 
 ## Wi-Fi
 
 `CoreWLANSource` implements `WiFiSource`. The check of the network and `WiFiMonitor` share one instance, so there is one way to read the radio. `RadioReader` decides which requests a reading needs, and `WiFiMapping` turns CoreWLAN values into the types of Beacon. Both work on small protocols, so tests need no radio.
+
+Each value is a separate request to the Wi-Fi service. A reading takes 5 while the Mac stays on one access point or has not joined a network. It takes 7 without Location access, 9 after a change and once a minute, and 1 while Wi-Fi is off.
 
 `WiFiMonitor` has no timer. Only one reading is under way at a time. A change that macOS reports during a reading causes exactly one more.
 

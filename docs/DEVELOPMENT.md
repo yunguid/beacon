@@ -96,6 +96,7 @@ All limits and intervals are values in the types below. Each has one instance in
 | `WiFiSamplerConfig` | `Monitoring/wifisource.swift` | Time limit for a roam, reuse of names, spacing of new connections to the Wi-Fi service, and the limit for a slow reading |
 | `FaultFinderConfig` | `Monitoring/faultfinder.swift` | Limits of loss and delay for naming a place, and how long a problem must last |
 | `AlertConfig` | `Monitoring/alertpolicy.swift` | Waiting times, repeat times and the hourly limit for notifications |
+| `ConnectionWatchConfig` | `Monitoring/connectionwatch.swift` | How soon a lost link must be back on another network to count as a move and not as an outage |
 | `HistoryStoreConfig` | `Support/historystore.swift` | Length of a history point, write interval, size limits, memory limit while the disk refuses writes, and what merging keeps apart |
 | `HistoryWindowConfig` | `UI/historymodel.swift` | Points and refresh interval of each range, and the limits for gaps, outages and small marks |
 

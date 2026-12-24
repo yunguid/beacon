@@ -81,7 +81,7 @@ While everything answers, the login page check and the website fetches run every
 
 - Each ping target, the router, the website checks, the login page check and the HTTPS fallback has its own lane. A slow request holds up only its own lane, and each lane runs one request at a time.
 - The ping targets start together as a round. A target that still waits for its timeout misses rounds and joins the next one after it finishes. Its replies therefore do not count as rounds of their own.
-- A website fetch that still hangs after another site has answered is left to time out by itself. It can overlap the next round. A request that takes longer than its interval delays only its own next start.
+- A website fetch that still hangs after another site has answered is left to time out by itself. It can overlap the next round.
 - Each reply and each timeout counts as soon as it arrives. A round that is not complete is updated in place, so five replies of one round are not five samples. Open requests do not count as lost.
 - Results that belong to an earlier network or overlap a speed test are discarded.
 
@@ -110,7 +110,7 @@ Where pings are blocked, Beacon measures latency with an HTTPS request instead. 
 - The last usable reply is more than ten seconds old.
 - Pings have gone unanswered for at least seven seconds. This matters on battery, where replies are ten seconds apart on a healthy network.
 
-The fallback can take 15 seconds, but it never delays ping results. While the pings use IPv6, the fallback uses IPv6 too and never waits for an IPv4 attempt. A login page on IPv4 stops the IPv4 fallback, and not the IPv6 one.
+The fallback tries two addresses of Cloudflare one after the other, each for up to 15 seconds. It never delays ping results. While the pings use IPv6, the fallback uses IPv6 too and never waits for an IPv4 attempt. A login page on IPv4 stops the IPv4 fallback, and not the IPv6 one.
 
 ## Latency
 
@@ -147,7 +147,7 @@ Each check opens one new connection, because an old one can keep working when ne
 - The certificate is checked against the authorities that macOS trusts and against the name of the site. A login page that answers in place of the site fails here.
 - The whole reply must arrive, with at most 64 KB of content. Redirects are not followed.
 - One deadline covers everything, from the name lookup to the last byte.
-- No proxy is used, because a proxy can hide a broken connection. Beacon makes the requests itself, but the network framework of macOS follows the proxies in System Settings. While a proxy is set there, Beacon therefore runs `curl`, which ignores that setting. It also does this for a check whose connection went through a proxy anyway, which can happen with iCloud Private Relay.
+- No proxy is used, because a proxy can hide a broken connection. Beacon makes the requests itself, but the network framework of macOS follows the proxies in System Settings. While a proxy is set there, Beacon therefore runs `curl`, which ignores that setting. It also does this for a check whose connection went through a proxy anyway, which can happen with iCloud Private Relay. A network where only a proxy reaches the internet therefore looks like an outage.
 
 The login page check works in the same way. It uses plain HTTP, either address family and a deadline of 4 seconds.
 
@@ -283,9 +283,9 @@ The lower of the two ratings counts. A strong signal in a noisy place still perf
 
 ### Reading the radio
 
-Beacon reads the radio as often as the [activity level](#activity-levels) says. When macOS reports a change of power, link, network or access point, Beacon reads at once. It never starts a Wi-Fi scan. It also does not run `system_profiler SPAirPortDataType`, which can start one.
+Beacon reads the radio as often as the [activity level](#activity-levels) says. When macOS reports a change of power, link, network or access point, Beacon reads at once. It never starts a Wi-Fi scan.
 
-Each value is a separate request to the Wi-Fi service of macOS. A reading takes 5 requests while the Mac stays on one access point or has not joined a network. Without Location access it takes 7. The network name and the Wi-Fi standard belong to the access point. Beacon asks for them only after a change and once a minute, and such a reading takes 9 requests. While Wi-Fi is off, a reading takes one.
+The network name and the Wi-Fi standard belong to the access point. Beacon asks for them only after a change and once a minute.
 
 macOS answers a failed request with an empty value. To the question whether Wi-Fi is on, it then answers “off”. Beacon therefore asks twice before it reports that Wi-Fi went off.
 
@@ -312,6 +312,8 @@ The signal before a roam is the last one from the old access point, if it is at 
 ### What counts as a new network
 
 A change of interface, connection type, router or network name starts a new network, and the measurements start again. A roam does not. Beacon should show what a roam costs, and a new start would hide exactly that.
+
+Beacon notices a wake and a change of the network path at once. It finds a new name or router on the same path within about 15 seconds.
 
 Without Location access Beacon does not know the name. When it learns the name of the present link, for example just after launch, that is not a change.
 
@@ -344,7 +346,7 @@ The traffic of a process counts for the app that started it. Beacon follows the 
 
 - The chain is read once a second and kept only for the current measurement, also for parents that have ended. If a process ID is used again, nothing is attributed through it.
 - A process without an app is known by the path of its executable. If the path is unknown or the process ID was used again, name and ID stand for it. Each such process is then an entry of its own.
-- Apps are added up by their path and never by their name. Known apps get a short name, such as Chrome, VS Code or Teams.
+- Apps are added up by their path and never by their name.
 - Beacon can miss a process that lives for a very short time. A VPN, a proxy or a shared service can appear as the owner of traffic.
 - The helpers that Beacon runs count for Beacon, such as `curl` for some of its checks.
 
@@ -372,7 +374,7 @@ The speed test measures download and upload against Cloudflare (`speed.cloudflar
 Every request reserves its full size before it starts, and nothing is given back. The payload can therefore never exceed the budget. HTTP and TLS add about 1 to 3%. A direction can run out of data while its rate still rises. If the second half of the measurement is more than 10% faster than the first, the result is a lower limit and shows with `≥`.
 
 - If one direction fails, the result of the other stays as a **Partial test**, and the menu names the failure, such as **upload: timed out**.
-- A change of network stops the test and marks it as failed. Beacon sees a change of the network path at once, and a new name or router on the same path within about 15 seconds. The stats file still gets the event. Its rates must not be read as results for the first network.
+- A [change of network](#what-counts-as-a-new-network) stops the test and marks it as failed. The stats file still gets the event. Its rates must not be read as results for the first network.
 - Internet and router health ignore probes during the test, because it fills the link on purpose.
 - After a complete test, the next one is possible after 60 seconds, and after a failed or partial one after 15 seconds. After a cancellation without a usable result there is no wait. If one direction had a result, it stays as a partial test, with its 15 seconds.
 
@@ -383,15 +385,19 @@ Every request reserves its full size before it starts, and nothing is given back
 A history point covers 15 seconds. It holds averages of signal, noise, link rate, latency, loss and health, and the weakest signal.
 
 - Each ping result is one measurement: a latency for a reply, and a loss of 0 or 1. A target that has not answered since the Mac joined this network does not count, because the network may block pings.
-- If only the HTTPS fallback answers, it gives the latency. Its loss stays empty when it succeeds, and is 1 when it fails.
+- If only the HTTPS fallback answers, it gives the latency and no loss. If it then fails, loss is 1.
 - Health is the score without smoothing. It is empty during calibration and 0 during a confirmed outage. If the link is lost, loss is then 1.
 - No probe counts during calibration or a speed test, or while Wi-Fi is off. What was not measured is not stored, and the chart shows a gap.
 
 ### What counts as an outage
 
-An outage starts at the first failure after the last success, although Beacon confirms it later. The failure can be a ping, a website check, the HTTPS fallback or the loss of the link. If names do not resolve, pings still answer. Then the first failed website check counts. The outage ends when the internet works again.
+An outage starts at the first failure after the last success, although Beacon confirms it later. The failure can be a ping, a website check, the HTTPS fallback or the loss of the link. If names do not resolve, pings still answer. Then the first failed website check counts. The outage ends at the first success after the last failure.
 
-Short outages count too, whether or not there was a notification. These are not outages: Wi-Fi that was switched off, sleep, and a Mac that has not been online since the start or the last wake.
+Short outages count too, whether or not there was a notification. These are not outages:
+
+- Wi-Fi that was switched off, and sleep
+- a move to another network, if the link is back within 10 seconds
+- a Mac on which no website has loaded since the start or the last wake
 
 ### The history window
 
@@ -409,7 +415,7 @@ A range with very many gaps and outages gets longer points, because [merging](AR
 - Up to a minute without readings at either end of the range is no gap, because the newest readings are not stored yet.
 - The median latency weighs each point by its length. The weakest signal is the lowest single reading, not the lowest average.
 
-An outage can begin before the range. The window looks up to 30 days back for its start if the range begins with bad readings, or if its first outage event is an end. Only the part inside the range counts.
+An outage can begin before the range. If the range begins with bad readings, the window looks up to 30 days back for the start. It does the same if the first outage event in the range is an end. Only the part inside the range counts.
 
 The end of an outage is missing while it goes on. It stays missing if Beacon was closed or the Mac was switched off before the end. The readings then decide:
 
@@ -463,7 +469,7 @@ A drop is a network link that was lost and came back, or an outage that ended. D
 
 Without this rule a bad connection reaches the hourly limit all day, which makes 96 notifications. With it, simulated days with outages of 1 to 10 minutes, at most half an hour apart, gave 3 to 7.
 
-The fourth drop gives one **Connection keeps dropping**. If Wi-Fi is in use and Weak at that moment, it names the signal as the likely cause. It does not come during an announced outage, because then the user waits for the end. The next one needs 2 hours without a drop, and 8 hours since the last one.
+The fourth drop gives one **Connection keeps dropping**. If Wi-Fi is in use and Weak at that moment, it names the signal as the likely cause. It does not come during an announced outage, because then the user waits for the end. If the fourth drop is the end of such an outage, only **Back online** comes, and this one waits for the next drop. Another one needs 2 hours without a drop, and 8 hours since the last one.
 
 A move to another network is not a drop. Beacon knows it only by the network name, which needs Location access. Without that, four moves within 2 hours look like four drops.
 
@@ -479,7 +485,7 @@ Time with a Weak signal counts up, and time with a better signal counts down. Th
 ### When Beacon waits
 
 - After start, wake and a change of network, Beacon sends no outage and no weak signal for 30 seconds. Failures from the old network do not count for the new one. Once an outage is a minute old, further changes add no more waiting. Otherwise a connection that keeps changing and never works would stay quiet.
-- A sleeping Mac wakes for short background work without saying so. Beacon sends nothing until macOS reports the wake, or until 10 minutes have passed without a gap. After a wake it starts again from what it sees then. It keeps only an announced outage, a weak spot that it already told and the drops of the last 2 hours.
+- A sleeping Mac wakes for short background work without saying so. Beacon sends nothing until macOS reports the wake, or until 10 minutes have passed without a gap. After a wake it starts again from what it sees then. It keeps an announced outage, a weak spot that it already told and the drops of the last 2 hours.
 - Beacon forgets a loss of the network when Wi-Fi is off, even if it went off a moment before or after the link. A Mac that used a cable for at least 30 seconds is different, because there the cable got lost.
 - If two updates are more than 30 seconds apart, nobody watched the time in between. It counts as 30 seconds, and Beacon waits as after a change of network. A clock that was set back counts as no time.
 - After four notifications within an hour, only a **Back online** is sent. A problem that is still there when the limit ends is sent then.
@@ -489,17 +495,15 @@ Time with a Weak signal counts up, and time with a better signal counts down. Th
 
 - An outage that outlasts the wait is announced each time. 20 minutes down and 20 minutes up, all day, give three notifications an hour.
 - After a restart Beacon does not know that it announced an outage. If the outage still lasts, Beacon announces it again. If the internet is back by then, there is no **Back online**.
-- The website checks use no proxy. A network where only a proxy reaches the internet looks like an outage.
 
 ## Reliability
 
 Beacon should run for weeks without a restart:
 
 - Every helper process is reaped and its pipes are closed as soon as it finishes. Nothing piles up from probe to probe.
-- All files have a size limit. The diagnostic log rotates, and the other files drop their oldest entries.
+- Each [file](LOGS.md) has a size limit and drops its oldest entries.
 - The history is written in one small append a minute. If the disk refuses it, Beacon keeps up to one day in memory and tries again every minute. A crash loses at most the last minute of history points. After a power cut, macOS can also lose what it had not yet put on the disk.
-- A wake and a change of the network path are noticed at once. A new name or router on the same path is found within about 15 seconds.
-- macOS can slow down an app whose menu bar item is hidden, for example behind an app in full screen. This is called App Nap. Beacon declares its monitoring as an ongoing activity, which keeps it out of App Nap. The Mac can still sleep.
+- macOS can slow down an app whose menu bar item is hidden, for example behind an app in full screen. Beacon keeps itself out of this [App Nap](ARCHITECTURE.md#app-nap). The Mac can still sleep.
 - A heartbeat in the [diagnostic log](LOGS.md#diagnostic-log) records open files, threads, memory and processor time every 5 minutes. Slow problems then show up as trends.
 - As a last resort, a watchdog checks the limits once a minute. From 30 minutes after launch it can restart the app. The log says why, and this works only for an `.app` bundle.
 
