@@ -4,6 +4,7 @@ import Foundation
 struct HistoryPoint: Codable, Equatable, Sendable {
     /// Start of the bucket.
     var at: Date
+    /// Length of the part of the bucket that was measured.
     var seconds: Double
     var rssi: Double? = nil
     /// Weakest signal in the bucket, so that averaging does not hide a short dip.
@@ -13,7 +14,8 @@ struct HistoryPoint: Codable, Equatable, Sendable {
     var latencyMs: Double? = nil
     /// 0 to 1.
     var loss: Double? = nil
-    /// 0 to 100.
+    /// 0 to 100. It is 0 while an outage is confirmed, but heavy loss can also make it 0, so only
+    /// the events say when an outage started and ended.
     var health: Double? = nil
 }
 

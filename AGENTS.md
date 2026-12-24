@@ -27,7 +27,7 @@ Running `make test` after a change under `Sources/` or `Tests/` is the cheapest 
 
 These affect other people or cannot be undone, so they are the owner's call each time:
 
-- **Publishing.** Making the repository public, or publishing a release.
+- **Publishing a release.**
 - **Anything that changes what users must trust.** Examples: a change to how releases are signed, or a new permission prompt.
 
 ## Current design decisions and why
@@ -77,7 +77,18 @@ The docs are meant to match the code line by line. To keep them that way, a beha
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` builds and tests pull requests on a GitHub Mac runner. Mac minutes cost money on a private repository, so push finished batches, not each small edit. A Linux session cannot build the app: say that a change is unbuilt until this check passes.
+`.github/workflows/ci.yml` builds and tests pull requests on GitHub's Mac runners, on two macOS versions. A Linux session cannot build the app: say that a change is unbuilt until this check passes. A job that ends with "not acquired by Runner" says nothing about the code, because GitHub had no free Mac.
+
+## The repository is public
+
+Everything that is pushed can be read and copied by anyone, and the full history goes with it. Before each push, check the new commits for:
+
+- keys, tokens and passwords
+- the owner's name, email address, home folder path and device names, also in the author and committer fields
+- network names, router addresses and hardware addresses of real networks
+- log files and stats files from a real Mac
+
+Test data uses invented names and addresses.
 
 ## Working in parallel
 
