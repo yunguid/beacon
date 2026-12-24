@@ -135,7 +135,8 @@ struct ConnectionWatch {
         let wasAsleep = policy.isAsleep
         // The name of the interface does not get old.
         let alerts = policy.update(diagnosis: found, internet: internet, wifi: reading, wifiInUse: identity.usesWiFi(wifi),
-                                   hasNetwork: !isOffline, allowed: allowed, at: watched)
+                                   hasNetwork: !isOffline, failingFor: outages.failingSince.map(date.timeIntervalSince) ?? 0,
+                                   allowed: allowed, at: watched)
         guard !policy.isAsleep else { return Output(alerts: alerts) }
         // The alerts wait only so long for a wake notice that does not come.
         if wasAsleep { wake() }
@@ -284,6 +285,8 @@ struct OutageLog {
     private let config: ConnectionWatchConfig
 
     var isOpen: Bool { start != nil }
+    /// The first failure of any kind that no success has followed yet.
+    var failingSince: Date? { [connection.failingSince, websites.failingSince].compactMap { $0 }.min() }
 
     init(config: ConnectionWatchConfig = Configuration.connectionWatch) { self.config = config }
 
@@ -343,7 +346,7 @@ struct OutageLog {
         // Without a link nothing works, so the first success of any kind is the end of it.
         if lostLink { connection.failed(at: date); websites.failed(at: date) }
         guard counts, !isOpen else { return [] }
-        let first = [connection.failingSince, websites.failingSince].compactMap { $0 }.min() ?? date
+        let first = failingSince ?? date
         start = first
         return [.outageStarted(at: first, location: location)]
     }

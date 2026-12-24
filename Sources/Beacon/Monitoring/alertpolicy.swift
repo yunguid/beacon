@@ -222,10 +222,12 @@ struct AlertPolicy {
     ///   - wifi: a reading of this moment, see `WiFiReading.ifRecent`.
     ///   - wifiInUse: Wi-Fi carries the traffic, see `Identity.usesWiFi`.
     ///   - hasNetwork: macOS names a network, so the Mac has an address and a route.
+    ///   - failingFor: time since the first failed check after the last good one. An outage is confirmed
+    ///     later than it began.
     ///   - allowed: `AlertSettings.allowed`. An alert that comes due while it is turned off is
     ///     dropped, so turning alerts on never replays an old one.
     mutating func update(diagnosis: Diagnosis, internet: HealthReport?, wifi: WiFiReading?, wifiInUse: Bool,
-                         hasNetwork: Bool, allowed: Set<BeaconAlert.Kind>, at date: Date) -> [BeaconAlert] {
+                         hasNetwork: Bool, failingFor: TimeInterval, allowed: Set<BeaconAlert.Kind>, at date: Date) -> [BeaconAlert] {
         let step = advance(to: date)
         internetWorks = nil
         guard isAwake(after: step) else { return [] }
@@ -239,7 +241,7 @@ struct AlertPolicy {
                                       inUse: wifiInUse, step: step)
         let works = answer(diagnosis.location, internet)
         internetWorks = works
-        let ended = followOutage(works, at: diagnosis.location, step: step)
+        let ended = followOutage(works, at: diagnosis.location, failingFor: failingFor, step: step)
         followSignal(quality, inUse: wifiInUse, step: step)
 
         guard let alert = dueAlert(works: works, linkReturned: linkReturned, ended: ended,
@@ -364,7 +366,8 @@ struct AlertPolicy {
     }
 
     /// Returns the outage that has just ended.
-    private mutating func followOutage(_ works: Bool?, at location: FaultLocation, step: TimeInterval) -> Outage? {
+    private mutating func followOutage(_ works: Bool?, at location: FaultLocation, failingFor: TimeInterval,
+                                       step: TimeInterval) -> Outage? {
         if link != .notSeen { outage?.age += step }
         switch works {
         case true?:
@@ -374,8 +377,10 @@ struct AlertPolicy {
         case false?:
             upFor = nil
             downFor.extend(by: step)
-            // Some networks ask for a new login after each sleep. Nothing has dropped then.
-            var current = outage ?? Outage(partlyUnseen: !hasWorked, countedAsDrop: !hasWorked && location == .loginPage)
+            // The first failure can be from before a sleep if nothing has worked since. Some networks ask
+            // for a new login after each sleep. Nothing has dropped then.
+            var current = outage ?? Outage(age: hasWorked ? failingFor : 0, partlyUnseen: !hasWorked,
+                                           countedAsDrop: !hasWorked && location == .loginPage)
             current.length = current.age
             outage = current
         case nil:

@@ -550,7 +550,7 @@ Beacon first has to confirm an outage, which takes [at most about 40 seconds](#h
 
 An outage is over when the internet has worked for 20 seconds. This is longer than one round of website checks. In a shorter time, answered pings could look like a recovery while no website opens.
 
-The length of an outage runs from its first to its last sign. If Beacon did not see all of it, for example because the Mac slept, the text says “at least” and the length is rounded down. Only an outage that was announced gets a **Back online**.
+The length of an outage runs from its first failed check to its last sign, as in the history. If Beacon did not see all of it, for example because the Mac slept, the text says “at least” and the length is rounded down. Only an outage that was announced gets a **Back online**.
 
 ### Repeated drops
 
