@@ -141,6 +141,7 @@ final class LiveProbes {
         self.transport = transport; self.config = config
         self.clock = clock; self.worker = worker
         signs = TroubleSigns(config: config)
+        pace = config.probeInterval
     }
     var receive: ((Int, Event) -> Void)?
     /// The network needs full-speed measurement now. Feed it to `ActivityLevel.current`.
@@ -161,7 +162,9 @@ final class LiveProbes {
     private var router = ProbeLane(), websites = ProbeLane(), portal = ProbeLane()
     private var websiteRound = 0
     private var fallback: [IPVersion: ProbeLane] = [:]
-    private var gateway: (ms: Double, until: TimeInterval, family: IPVersion)?
+    private var gateway: (ms: Double, at: TimeInterval, pace: TimeInterval, family: IPVersion)?
+    /// Interval between rounds since the last poll.
+    private var pace: TimeInterval
     private var lastWAN: TimeInterval?
     /// Start of the first WAN round after `lastWAN`. nil while every round has been answered.
     private var silentSince: TimeInterval?
@@ -185,6 +188,7 @@ final class LiveProbes {
         updateTrouble(at: now)
         guard !paused else { return }
         let pace = trouble ? config.probeInterval : max(config.probeInterval, interval ?? 0)
+        self.pace = pace
         // A wake may come this much before its time, to share it with other jobs.
         let slack = pace * Configuration.wake.earlyShare
         if let target = identity.localRouter, router.start(at: now, interval: config.localConfirmationInterval - slack) {
@@ -195,9 +199,7 @@ final class LiveProbes {
                 if case .reply(let r) = result.outcome { self.signs.answered(source, ms: r.ms, at: at) }
                 else { self.signs.failed(source, at: at) }
                 if result.method == .icmp, case .reply(let r) = result.outcome {
-                    // It must last until the next one, which slow probing delays.
-                    self.gateway = (r.ms, at + self.config.gatewayFreshFor + pace - self.config.probeInterval,
-                                    target.address.contains(":") ? .ipv6 : .ipv4)
+                    self.gateway = (r.ms, at, pace, target.address.contains(":") ? .ipv6 : .ipv4)
                 } else { self.gateway = nil }
                 self.receive?(epoch, .router(result))
                 self.updateTrouble(at: at)
@@ -317,8 +319,12 @@ final class LiveProbes {
         return now - lastWAN > config.wanFreshFor && silence >= config.wanFreshFor - config.probeInterval
     }
 
+    /// A reading must last until the next one. The slower of the two paces around it says when
+    /// that is.
     private func gatewayMs(for family: IPVersion, at now: TimeInterval) -> Double? {
-        gateway.flatMap { $0.family == family && now <= $0.until ? $0.ms : nil }
+        guard let gateway, gateway.family == family,
+              now - gateway.at <= config.gatewayFreshFor + max(gateway.pace, pace) - config.probeInterval else { return nil }
+        return gateway.ms
     }
 
     /// Without a network there is nothing to measure at full speed. Its return starts a new epoch.

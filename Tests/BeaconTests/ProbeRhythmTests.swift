@@ -34,8 +34,11 @@ private final class ProbeSimulation {
     private(set) var websiteRounds: [TimeInterval] = []
     private(set) var fallbacks: [TimeInterval] = []
     private(set) var repliesWithoutGateway: [TimeInterval] = []
-    private(set) var troubleChanges: [(at: TimeInterval, trouble: Bool)] = []
+    /// `cause` is the result that brought the change, or nil if a poll noticed it.
+    private(set) var troubleChanges: [(at: TimeInterval, trouble: Bool, cause: String?)] = []
     private(set) var wakes: [TimeInterval] = []
+    /// The wakes that the schedule meant for the probes.
+    private(set) var probeWakes: [TimeInterval] = []
     /// Called after every wake and every result.
     var observe: (ProbeSimulation) -> Void = { _ in }
     /// Ends `run` early, once a test has seen what it waits for.
@@ -46,6 +49,7 @@ private final class ProbeSimulation {
     private let session = LocalProbeSession(jitter: { 0 })
     private let router = LocalRouter(interface: "en0", address: "192.0.2.1")
     private var schedule: WakeSchedule
+    private var lastResult: String?
     private var running: [(at: TimeInterval, finish: () -> Void)] = []
     /// How long the job that runs now takes on the simulated clock. Website checks set it from
     /// their own threads.
@@ -97,7 +101,7 @@ private final class ProbeSimulation {
         }, local: { [unowned self] router, epoch, interval in
             session.poll(router, epoch: epoch, interval: interval, now: now) { method, _ in
                 switch network(now).router {
-                case .works: return method == .icmp ? .reply(.init(ms: 3, hops: nil)) : .lost
+                case .works: takes(0.003); return method == .icmp ? .reply(.init(ms: 3, hops: nil)) : .lost
                 case .refused: return .lost
                 case .silent: takes(Double(config.localTimeoutMs) / 1000); return .lost
                 }
@@ -110,7 +114,7 @@ private final class ProbeSimulation {
         })
         probes.receive = { [unowned self] _, event in receive(event) }
         probes.troubleChanged = { [unowned self] trouble in
-            troubleChanges.append((now, trouble))
+            troubleChanges.append((now, trouble, lastResult))
             levelMayHaveChanged()
         }
         levelMayHaveChanged()
@@ -127,6 +131,7 @@ private final class ProbeSimulation {
 
     private func receive(_ event: LiveProbes.Event) {
         let interval = activity[level].probe
+        lastResult = String(String(describing: event).prefix { $0 != "(" })
         switch event {
         case .wanFamily(let family):
             health.selectWANFamily(family); warnings = RecentTrouble()
@@ -165,7 +170,8 @@ private final class ProbeSimulation {
                 guard wake <= end else { break }
                 now = wake
                 wakes.append(now)
-                _ = schedule.wake(at: now)
+                if schedule.wake(at: now).contains(.probe) { probeWakes.append(now) }
+                lastResult = nil
                 probes.poll(identity: identity, epoch: epoch, paused: false, interval: activity[level].probe, now: now)
             }
             observe(self)
@@ -203,8 +209,6 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(gaps(simulation.rounds).allSatisfy { (9...11.1).contains($0) })
         #expect(gaps(simulation.routerReplies).allSatisfy { (9...11.1).contains($0) })
         #expect(gaps(simulation.websiteRounds).allSatisfy { (18...22.1).contains($0) })
-        // The router's own delay is needed to recognize replies that never left the building.
-        #expect(simulation.repliesWithoutGateway.allSatisfy { $0 < 1 })
         #expect(reports.allSatisfy { $0?.score == 100 && $0?.internetReachable == true })
         #expect(routerReports.allSatisfy { $0?.score == 100 })
         #expect(simulation.wakes.filter { $0 >= 60 }.count <= 10 * 12)
@@ -217,6 +221,37 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(gaps(simulation.rounds).allSatisfy { (2.5...3.4).contains($0) })
         #expect(gaps(simulation.websiteRounds).allSatisfy { (14...17).contains($0) })
         #expect(simulation.wakes.filter { $0 >= 60 }.count <= 10 * 20)
+    }
+
+    /// The schedule runs the probes a little early where that saves a wake. `LiveProbes` must then
+    /// agree that they are due, or the round would wait for the wake after it.
+    @Test func everyWakeForTheProbesStartsARound() {
+        for change in stride(from: 60.0, to: 75, by: 0.7) {
+            let simulation = ProbeSimulation(onBattery: true) { _ in Network() }
+            simulation.run(until: change)
+            simulation.onBattery = false
+            simulation.run(until: change + 40)
+            simulation.onBattery = true
+            simulation.run(until: change + 100)
+            let planned = simulation.probeWakes.filter { $0 > 20 && $0 < change + 99 }
+            #expect(planned.count > 18 && simulation.rounds.filter { $0 > 20 && $0 < change + 99 } == planned, "at \(change)")
+        }
+    }
+
+    /// The router's delay is needed to recognize replies that never left the building. Equipment
+    /// next to the Mac can answer a ping before the router does, so the last reading must hold.
+    @Test func theRoutersDelayIsKnownUntilItIsMeasuredAgain() {
+        for change in stride(from: 60.0, to: 72, by: 0.4) {
+            let simulation = ProbeSimulation(onBattery: true, lateness: 1) { _ in
+                var network = Network()
+                network.pingMs = 1
+                return network
+            }
+            simulation.run(until: change)
+            simulation.onBattery = false
+            simulation.run(until: change + 10)
+            #expect(simulation.repliesWithoutGateway.allSatisfy { $0 < 1 }, "at \(change)")
+        }
     }
 
     // MARK: - Outages
@@ -352,7 +387,95 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(ages([], intervals: [3], now: 5).isEmpty)
     }
 
+    private enum Source: CaseIterable {
+        case ping, pingNextToABlockedTarget, https, router
+
+        /// Loss in the health report after twenty answers and a failure at one pace, and after one
+        /// more wait if there is one.
+        func loss(interval: TimeInterval, thenWaiting wait: TimeInterval? = nil) -> Double? {
+            var live = LiveHealthTracker(), local = LocalHealthTracker()
+            live.probeInterval = interval; local.probeInterval = interval
+            for round in 0...20 {
+                let at = Double(round) * interval, ms: Double? = round < 20 ? 20 : nil
+                switch self {
+                case .router: local.record(ms.map { .reply(.init(ms: $0, hops: nil)) } ?? .lost, at: at)
+                case .https: live.recordFallback(ms, at: at)
+                case .ping, .pingNextToABlockedTarget:
+                    live.recordTarget(slot: 0, verdict: ms.map { .wan($0) } ?? .noReply, started: at, at: at)
+                    if self != .ping { live.recordTarget(slot: 1, verdict: .noReply, started: at, at: at) }
+                }
+            }
+            if let wait { live.probeInterval = wait; local.probeInterval = wait }
+            let now = 20 * interval + (wait ?? 0)
+            return self == .router ? local.report(now: now)?.loss : live.transportReport(now: now)?.loss
+        }
+    }
+
+    @Test(arguments: ProbeRhythmTests.sources) func everyResultWeighsTheSameAtEveryInterval(index: Int) throws {
+        let source = Source.allCases[index]
+        let fast = try #require(source.loss(interval: 3)), slow = try #require(source.loss(interval: 10))
+        #expect((0.1...0.2).contains(fast))
+        #expect(abs(fast - slow) < 0.001, "\(source): \(fast) and \(slow)")
+        // During a long wait the failure gets older and the answers before it do not.
+        for interval in [3.0, 10] {
+            #expect(try #require(source.loss(interval: interval, thenWaiting: 10)) < 0.8 * fast, "\(source) after \(interval)")
+        }
+    }
+    private static let sources = Array(Source.allCases.indices)
+
+    @Test func aResetKeepsTheProbeInterval() {
+        var live = LiveHealthTracker(), local = LocalHealthTracker()
+        live.probeInterval = 10; local.probeInterval = 10
+        live.reset(); local.reset()
+        #expect(live.probeInterval == 10 && local.probeInterval == 10)
+    }
+
+    @Test func aWarningLastsUntilTheNextReplyCanRenewIt() {
+        var warnings = RecentTrouble()
+        warnings.record(.wan(700), target: "a", label: "network", at: 0, interval: 10)
+        #expect(warnings.labels(now: 16.9) == ["network latency"] && warnings.labels(now: 17).isEmpty)
+        warnings.record(.wan(700), target: "a", label: "network", at: 20, interval: 3)
+        #expect(warnings.labels(now: 29.9) == ["network latency"] && warnings.labels(now: 30).isEmpty)
+    }
+
     // MARK: - Trouble
+
+    /// `LiveProbes` does not depend on the caller to shorten the interval.
+    @Test func troubleMeansFullSpeedWhateverIntervalIsAskedFor() throws {
+        var activity = ActivityConfig()
+        activity.trouble.probe = activity.onBattery.probe
+        let simulation = ProbeSimulation(onBattery: true, activity: activity) { now in
+            now < 300 ? Network() : Outage.connectionsFail.network(true)
+        }
+        simulation.run(until: 360)
+        try #require(simulation.troubleChanges.map(\.trouble) == [true, false, true])
+        let started = simulation.troubleChanges[2].at
+        #expect(simulation.rounds.filter { $0 >= started }.count > 15)
+        #expect(gaps(simulation.rounds, after: started).allSatisfy { $0 < 4 })
+        #expect(gaps(simulation.routerReplies, after: started).allSatisfy { $0 < 4 })
+    }
+
+    /// Waiting for the next wake would cost up to five more seconds.
+    @Test(arguments: 0..<6) func everySignBringsFullSpeedTogetherWithItsResult(sign: Int) throws {
+        let simulation = ProbeSimulation(onBattery: true) { now in
+            var network = Network()
+            if sign == 5 { network.pings = .silent }
+            guard now >= 300 else { return network }
+            switch sign {
+            case 0: network.lostHosts = [Latency.icmpTargets[0]]
+            case 1: network.pingMs = 700
+            case 2: network.router = .refused
+            case 3: network.websites = .refused
+            case 4: network.portal = .portal
+            default: network.https = .refused
+            }
+            return network
+        }
+        simulation.run(until: 330)
+        let start = try #require(simulation.troubleChanges.first { $0.at >= 300 })
+        #expect(start.trouble && start.cause == ["wan", "wan", "router", "websites", "portal", "fallback"][sign])
+        #expect(simulation.wakes.contains { $0 > start.at && $0 < start.at + 1.2 })
+    }
 
     @Test func aLostPingBringsFullSpeedAtOnceAndForAShortTime() throws {
         let simulation = ProbeSimulation(onBattery: true) { now in
@@ -412,6 +535,20 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         simulation.run(until: 900)
         try #require(simulation.troubleChanges.map(\.trouble) == [true, false, true, false])
         #expect(simulation.troubleChanges[2].at < 325 && simulation.troubleChanges[3].at > 600)
+    }
+
+    @Test func aNewNetworkIsNotJudgedByTheOldOne() throws {
+        // Pings worked on the old network. The new one blocks them, which is not a fault.
+        let simulation = ProbeSimulation(onBattery: true) { now in
+            var network = Network()
+            if now >= 300 { network.pings = .silent }
+            return network
+        }
+        simulation.run(until: 300)
+        simulation.epoch = 2
+        simulation.run(until: 400)
+        try #require(simulation.troubleChanges.map(\.trouble) == [true, false, true, false])
+        #expect(simulation.troubleChanges[3].at < 325)
     }
 
     @Test func aMacWithoutANetworkIsNotInTrouble() {

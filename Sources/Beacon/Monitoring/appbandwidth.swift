@@ -331,7 +331,7 @@ final class AppBandwidthMonitor {
         guard seconds.isFinite, seconds > 0, seconds <= timeout else { return nil }
 
         func resolveIdentity(_ row: NetTopProcessCounters) -> AppBandwidthProcessIdentity {
-            // Beacon's own website checks (curl) count as Beacon, not as the user's curl.
+            // A helper that Beacon runs, such as curl, counts as Beacon, not as the user's own.
             if HelperPIDs.shared.contains(row.pid) {
                 return AppBandwidthProcessGrouper.identity(processName: "Beacon", pid: getpid(),
                                                            executablePath: Bundle.main.executablePath,

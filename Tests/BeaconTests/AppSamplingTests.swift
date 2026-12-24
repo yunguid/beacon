@@ -129,14 +129,21 @@ private extension AppBandwidthMonitor {
     }
 
     @Test(.timeLimit(.minutes(1))) func aMenuThatClosesAgainAtOnceStartsNothing() async {
-        let nettop = FakeNettop(.endless)
-        let monitor = monitor(nettop, openDelay: 30)
+        let nettop = FakeNettop(.endless), reference = FakeNettop(.endless)
+        let monitor = monitor(nettop, openDelay: 30), undelayed = self.monitor(reference)
+        defer { undelayed.stop() }
         monitor.start { _ in }
-        let began = BandwidthClock.now()
+        undelayed.start { _ in }
         for _ in 0..<50 { monitor.setSampling(true); monitor.setSampling(false) }
+        // This time the menu stays open for as long as nettop would need to start.
+        monitor.setSampling(true)
+        undelayed.setSampling(true)
+        await reference.waitForStart()
+        let closedAt = BandwidthClock.now()
+        monitor.setSampling(false)
         await monitor.idle()
-        #expect(nettop.started.isEmpty)
-        #expect(BandwidthClock.now() - began < 5)
+        #expect(BandwidthClock.now() - closedAt < 5)
+        #expect(nettop.windows.isEmpty && nettop.started.isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func reopeningWaitsUntilTheLastNettopHasEnded() async {
