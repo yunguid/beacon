@@ -1,61 +1,175 @@
 # Using Beacon
 
-Open Beacon from Applications, then click its menu-bar readout to see connection details and controls. For installation and permissions, see the [README](../README.md).
+Beacon shows the state of your connection in the menu bar. Click it there to see details and controls. The [README](../README.md) explains how to build the app and which permissions it asks for.
 
-## What you see
+## The menu bar
 
-The menu bar shows **latency** and **connection health**, for example `9ms │ 100%`.
+The menu bar shows latency and connection health, for example `9ms │ 100%`.
 
 | Latency | Meaning |
 | --- | --- |
-| `24ms` | Median of the latest five successful ping rounds, using the fastest trusted target in each round. Suspected local replies from hotel or in-flight equipment are ignored. |
-| `~180ms` | Ping is blocked on this network, so this is the time to load a small web page instead. |
-| `✕` | No trustworthy latency measurement is available yet, or the last one is over a minute old. |
+| `24ms` | The time that a ping takes to the internet and back. It is the median of the last five rounds. |
+| `~180ms` | The network blocks pings, so this is the time to load a small web page instead. |
+| `✕` | There is no latency that Beacon trusts, or the last one is over a minute old. |
 
-**Connection health** estimates how usable the connection is for calls and other interactive work over the last minute, weighting newer measurements more heavily. It combines latency and jitter, then applies a packet-loss penalty: 20ms latency with 50ms jitter and no loss scores 100%, and 5% loss on that connection scores 50%. It is a network-health heuristic, not a measured call-quality rating. A spinner shows for the first few seconds while it calibrates.
+Some hotel and in-flight networks answer pings themselves. Beacon ignores such answers.
 
-When websites don't load, the score drops and the menu says why:
+**Connection health** estimates how well calls and other live work run on this connection. It covers the last minute, and newer measurements count more. A connection with 20ms latency, 50ms jitter and no loss scores 100%. With 5% loss the same connection scores 50%. The score is not a measured call quality.
 
-| Message | Meaning | Health |
+- A spinner takes the place of the score for the first seconds on a network.
+- A `⚠` means that something went wrong in the last seconds, such as lost replies, a jump in latency or websites that did not load.
+
+## The menu
+
+The rows from top to bottom:
+
+| Row | What it shows |
+| --- | --- |
+| First row, without a name | [Where a problem is](#where-a-problem-is) |
+| **Internet health** | The score, then the kind of probe, loss, jitter and round-trip time (RTT) |
+| **N reconnects in past 5 mins** | Only after at least three reconnects in that time |
+| **Local router** | The same values for the way to your router |
+| **Wi-Fi** | [Signal and link](#wi-fi). A Mac without Wi-Fi does not have this row. |
+| **Traffic** | Download and upload rate, as an average over about five seconds |
+| **Top apps** | [The apps that use the most bandwidth](#top-apps-and-peak) |
+| **Peak** | [The highest rates on this network](#top-apps-and-peak) |
+| **Speed test**, then **Last test** | [The result](#speed-test), until five minutes after the end of a test |
+| **Run speed test** | Starts a test |
+| **History…** | [The last hour, day or week](#history) |
+| **Diagnostics** | **Open stats file** and **Open diagnostic log** show [these files](#your-data) in Finder |
+| **Options** | **Show throughput in menu bar**, the two switches for [notifications](#notifications) and **About Beacon** |
+| **Quit Beacon** | Nothing is measured until you open Beacon again |
+
+If your router does not answer pings, Beacon uses another protocol, and the row names it. If the router answers none, the row says unavailable.
+
+### Where a problem is
+
+The first row names the most likely place of a problem, often with something to try, and shows the measurements behind it in small print.
+
+### When websites do not load
+
+**Internet health** then says why:
+
+| Message | Meaning | Score |
 | --- | --- | --- |
-| **internet sites unreachable** or **IPv4 internet unavailable** | Website checks failed on IPv4 and IPv6, even if ping still works | 0% |
-| **DNS not resolving names; pings still answer** | Names don't resolve, but addresses still answer | 0% |
-| **IPv4 unavailable; IPv6 is working** | IPv4 website checks failed twice while IPv6 works. Latency and health switch to the IPv6 path. | Divided by 3, minimum 1% |
+| **internet sites unreachable** or **IPv4 internet unavailable** | No website loads, even if pings still work. | 0% |
+| **DNS not resolving names; pings still answer** | The names of websites are not found, but addresses still answer. | 0% |
+| **IPv4 unavailable; IPv6 is working** | Websites load only over IPv6. Latency and health now describe that path. | A third, but at least 1% |
+| **websites failed · rechecking** or **DNS lookups failed · rechecking** | One round of checks failed. Beacon checks again before it counts as an outage. | Unchanged |
 
-Working IPv4 without IPv6 is fine and triggers no warning.
+A network without IPv6 is normal and gives no message.
 
-The menu adds:
+### Wi-Fi
 
-- **Internet health** with its probe type, loss, jitter and round-trip time (RTT)
-- A brief menu-bar warning for recent loss, latency spikes, jitter or web-access failures
-- **N reconnects in past 5 mins**, shown after at least three completed reconnects
-- **Local router** health, with the same score and packet loss, plus jitter and RTT rounded to the nearest millisecond. Supports IPv4 and IPv6 routers behind a VPN. If ping fails, it can use direct DNS, TCP or IPv4 DHCP INFORM replies instead. The row names the protocol; a router that answers none shows unavailable.
-- **Traffic**: current download and upload rate, averaged over 5 seconds. Turn on **Options → Show throughput in menu bar** to show it next to health too.
-- **Top apps**: the apps using the most bandwidth over the last 10 seconds, up to three, with their share of all traffic, such as `Top apps (~81%): Firefox`
-- **Peak**: the highest rates since you joined this network. It resets when Beacon detects a change of network or access point.
-- **Speed test** results and controls
+The row rates the signal as Excellent, Good, Fair or Weak. Noise can lower the rating, so a strong signal in a noisy place can still be Weak. Without a rating the row shows the state:
 
-For exactly how each number is measured, see [How Beacon works](HOW-IT-WORKS.md).
+| Text | Meaning |
+| --- | --- |
+| **Connected** | There is a link, but macOS gives no signal value for it. |
+| **Not connected** | Wi-Fi is on and has not joined a network. |
+| **Off** | Wi-Fi is switched off. |
+
+The details look like this:
+
+```text
+-61 dBm, noise -92 dBm, SNR 31 dB, 780 Mbps link rate
+Channel 149, 80 MHz, 5 GHz, Wi-Fi 6
+```
+
+| Value | Meaning |
+| --- | --- |
+| -61 dBm | Signal strength. A value closer to 0 is stronger. |
+| noise -92 dBm | Background noise. A value further from 0 is quieter. |
+| SNR 31 dB | How far the signal is above the noise |
+| 780 Mbps link rate | The rate at which the Mac now sends to the access point. Real transfers are slower. |
+| Channel 149, 80 MHz, 5 GHz, Wi-Fi 6 | The channel, its width, the band and the Wi-Fi generation in use |
+
+A value that macOS does not supply is left out.
+
+### Top apps and Peak
+
+**Top apps** names up to three apps with their share of all traffic, such as `Top apps (~81%): Firefox`. Beacon measures this only while the menu is open. The last list stays there, marked **(stale)**, until a new one replaces it about four seconds after you open the menu. From then on the list covers the last ten seconds.
+
+**Peak** is the highest rate since you joined this network. It is an average over one second while the menu is open, and over about six seconds while it is closed. A short burst in the background therefore shows lower than it was.
 
 ## Speed test
 
-Click **Run speed test** in the menu, and **Cancel speed test** to stop it. Clicking either keeps the menu open so you can watch progress and see the result; click outside or press Escape to dismiss it. The result row is hidden until a test starts; completed results stay visible for five minutes. It tests download and upload against Cloudflare and takes from about 5 seconds on fast connections to about 30 on slow ones. The result looks like **Last test: 268↓ / 41↑ Mbps · 9ms, 38ms loaded**: download and upload speed, latency when idle, and latency while the connection is busy. A big jump under load means a busy connection will make calls and games lag.
+Click **Run speed test** to start, and **Cancel speed test** to stop. The menu stays open, so that you can watch. Click outside it or press Escape to close it. The test uses Cloudflare. It takes about 5 seconds on a fast connection and about 30 on a slow one.
 
-It uses as little data as it can:
+A result looks like **Last test: 268↓ / 41↑ Mbps · 9ms, 38ms loaded**. It shows download, upload, latency before the test and latency during it. If the last value is much higher, calls and games lag while the connection is busy.
 
 | Network | Data used |
 | --- | --- |
 | Most connections | Up to 32 MB |
-| Very fast connections (150 Mbps and up) | Up to 64 MB, since 32 MB lasts under two seconds there |
+| Connections from 150 Mbps | Up to 64 MB |
 | Low Data Mode, or a metered network such as an iPhone hotspot | Up to 8 MB |
 
-A result with `≥`, such as **≥480↓**, means the connection was still speeding up when the data allowance ran out, so the real speed is at least that.
+A result with `≥`, such as **≥480↓**, is a lower limit. The rate was still rising when the data was used up.
+
+## History
+
+Choose **History…** to see the last hour, day or week.
+
+| Number | Meaning |
+| --- | --- |
+| **Online** | Share of the measured time without an outage. It is rounded down, so 100% means that there was none. |
+| **Outages** | How many there were, and how long they lasted together |
+| **Median latency** | Half of the time the latency was lower, half of the time it was higher. |
+| **Weakest signal** | The lowest reading and its rating |
+| **Roams** | How often the Mac moved to another access point of the same network |
+
+The line below says how much of the time was measured. Beacon cannot measure while the Mac sleeps or while the app is closed. That time counts as neither online nor offline.
+
+Three charts show signal, latency and packet loss on one time axis:
+
+- A line breaks where nothing was measured.
+- The light band below the signal ends at the weakest reading. The dashed lines are the lower limits for Excellent, Good and Fair.
+- An outage is shaded and has a red bar on top. A very short one is drawn wider than it was, so that you can see it.
+- A thin upright line is a roam. A dotted one is a change of network.
+- Move the pointer over the charts to read all values of one moment.
+
+Below the charts are the 20 newest events. **End not recorded** means that Beacon was not running when the outage ended. Then only the measured time counts.
+
+Close the window with Command-W. Beacon remembers its size and place.
+
+## Notifications
+
+Beacon tells you when something about your connection is worth knowing. Notifications make no sound.
+
+| Notification | When it comes |
+| --- | --- |
+| **No internet connection** | No website has loaded for about half a minute. The text names the likely cause. |
+| **No network connection** | The Mac lost its network and has not found another one. |
+| **Login needed** | The network has asked for a login for two minutes. |
+| **Back online** | The internet has worked again for 20 seconds after one of the three above. The text says how long it was down. |
+| **Connection keeps dropping** | The connection was lost four times within two hours. |
+| **Weak Wi-Fi signal** | Wi-Fi carries your traffic, and the signal was Weak for five minutes. |
+
+News about the connection replaces the news before it. Click a notification to open the history window.
+
+Beacon would rather say too little than too much:
+
+- Switching Wi-Fi off, closing the lid and changing networks are not outages. Neither is a slow connection.
+- After a drop, the next outage must last longer before you hear about it. The time grows from 3 to 24 minutes with the number of drops in the last two hours.
+- A weak spot gives one notification, even if you sit there all day.
+- There are at most four notifications an hour. Only **Back online** can come on top of that.
+
+To turn all of them off, use **Options → Show notifications**. To turn off only the last kind, use **Options → Show weak Wi-Fi notifications**. What happens while they are off is not reported later.
+
+macOS asks once whether Beacon may send notifications. If you said no, **Options** shows **Notifications are blocked in System Settings…**. Click it to open the right page.
+
+## On battery
+
+On battery and in Low Power Mode, Beacon checks the connection every 10 seconds instead of every 3. As soon as something looks wrong, it goes back to every 3 seconds. An outage can therefore show up to about 7 seconds later. Low Power Mode has this effect on a desktop Mac too.
 
 ## Your data
 
-There are no accounts or analytics. Network requests are limited to monitoring probes, supporting DNS lookups, and the speed tests you start.
+There is no account and no analytics. Beacon uses the network only for its checks, the name lookups that they need, and the speed tests that you start. It keeps these records on your Mac:
 
-- **Stats history.** Once a minute Beacon records latency, health, throughput and Wi‑Fi details to a file on your Mac, plus every speed test. Open it with **Diagnostics → Open stats file**. It's capped at 100 MB.
-- **Diagnostic log.** A detailed log for troubleshooting, rotating at 10 MB with two older files retained. Open it with **Diagnostics → Open diagnostic log**. If Beacon shows something that doesn't look right, this log has the details to explain it.
+| Record | Contents | Limit |
+| --- | --- | --- |
+| History | Averages over 15 seconds, and every outage, roam and change of network | At least the last 30 days, at most 28 MB |
+| Stats file | Latency, health, rates and Wi-Fi values once a minute, and each speed test | 100 MB |
+| Diagnostic log | What Beacon saw and did. If the menu shows something that looks wrong, look here. | About 30 MB |
 
-Both stay on your Mac. Formats are described in [Logs](LOGS.md).
+[Logs](LOGS.md) describes the files and how to delete them.
