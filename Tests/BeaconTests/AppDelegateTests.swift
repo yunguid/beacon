@@ -68,6 +68,23 @@ import Testing
         #expect(app.speedActionItem?.isEnabled == false)
     }
 
+    @Test func theSpeedTestCannotBeChosenWhileItHasToWait() {
+        let app = AppDelegate(), menu = app.makeMenu()
+        app.hasResolvedIdentity = true
+        func rowIs(_ title: String, enabled: Bool) -> Bool {
+            app.updateRows()
+            return menu.items.contains { $0 is KeepOpenMenuItem && $0.title.hasPrefix(title) && $0.isEnabled == enabled }
+        }
+        app.speedTestCooldownUntil = BandwidthClock.now() + 3600
+        #expect(rowIs("Wait 3", enabled: false))
+        // A running test can be cancelled at any time.
+        app.speedTestRunning = true
+        #expect(rowIs("Cancel speed test", enabled: true))
+        app.speedTestRunning = false
+        app.speedTestCooldownUntil = BandwidthClock.now()
+        #expect(rowIs("Run speed test", enabled: true))
+    }
+
     /// The rows below it are averages that move every ten seconds, so the latest reports differ from them.
     @Test func theFirstRowHasTheNumbersOfTheRowsBelow() {
         let app = AppDelegate()

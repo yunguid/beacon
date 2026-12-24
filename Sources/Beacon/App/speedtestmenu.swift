@@ -7,11 +7,18 @@ extension AppDelegate {
         speedItem?.isHidden = !speedTestRunning && !(speedResultExpiresAt.map { now < $0 } ?? false)
     }
 
+    /// Seconds until the next test may start. A running one can always be cancelled.
+    private var speedTestWait: TimeInterval { speedTestRunning ? 0 : max(0, speedTestCooldownUntil - BandwidthClock.now()) }
+
     func speedActionTitle() -> String {
         if speedTestRunning { return "Cancel speed test" }
-        let wait = speedTestCooldownUntil - BandwidthClock.now()
-        if wait > 0 { return "Wait \(Int(ceil(wait)))s before retesting" }
+        if speedTestWait > 0 { return "Wait \(Int(ceil(speedTestWait)))s before retesting" }
         return pathIsLowData ? "Run speed test (Low Data Mode)" : "Run speed test"
+    }
+
+    func updateSpeedAction() {
+        speedActionItem?.title = speedActionTitle()
+        speedActionItem?.isEnabled = hasResolvedIdentity && speedTestWait == 0
     }
 
     func speedBudgetDescription() -> String {
@@ -26,10 +33,7 @@ extension AppDelegate {
             speedItem?.content = .detail(.result, "Cancelling…")
             return
         }
-        if BandwidthClock.now() < speedTestCooldownUntil {
-            speedActionItem?.title = speedActionTitle()
-            return
-        }
+        guard speedTestWait == 0 else { return updateSpeedAction() }
         let lowData = pathIsLowData
         let config = lowData ? SpeedTestConfig.lowData : SpeedTestConfig.standard
         let control = SpeedTestControl()
@@ -40,7 +44,7 @@ extension AppDelegate {
         watch.speedTest(isRunning: true, at: Date())
         bumpEpoch()
         pollProbes()
-        speedActionItem?.title = speedActionTitle()
+        updateSpeedAction()
         speedItem?.content = .detail(.result, "Measuring latency…")
         let testIdentity = identity
         identityLock.lock(); let testPath = pathGeneration; identityLock.unlock()
@@ -78,14 +82,13 @@ extension AppDelegate {
                 self.watch.speedTest(isRunning: false, at: Date())
                 self.bumpEpoch()
                 self.pollProbes()
-                self.speedActionItem?.title = self.speedActionTitle()
                 let status = result.status
                 self.speedTestCooldownUntil = BandwidthClock.now()
                     + (status == .ok ? config.cooldown : status == .cancelled ? 0 : config.failureCooldown)
                 self.speedItem?.content = result.menuReadout
                 self.speedResultExpiresAt = BandwidthClock.now() + config.resultLifetime
                 self.updateSpeedTestRow()
-                self.speedActionItem?.title = self.speedActionTitle()
+                self.updateSpeedAction()
                 DiagLog.shared.info("speedtest", "\(status.rawValue) \(result.title) | \(result.detail)")
                 let obj = SpeedTestStatsSnapshot(result: result, identity: testIdentity).json
                 if let line = jsonLine(obj) { self.appendStatsLine(line) }
