@@ -209,7 +209,7 @@ final class MenuReadoutView: NSView {
         } else if kind == .diagnosis {
             height = 8 + textHeight(value, width: textWidth) + textHeight(detail, width: textWidth)
         } else if kind.isDetailed {
-            height = 36 + textHeight(detail, width: textWidth)
+            height = 24 + textHeight(detail, width: textWidth)
         } else if stacked {
             height = 24 + textHeight(value, width: textWidth)
         } else {
@@ -240,9 +240,9 @@ final class MenuReadoutView: NSView {
             value.frame = NSRect(x: inset, y: 4, width: contentWidth, height: summaryHeight)
             detail.frame = NSRect(x: inset, y: 4 + summaryHeight, width: contentWidth, height: bounds.height - 8 - summaryHeight)
         } else if kind.isDetailed {
-            heading.frame = NSRect(x: inset, y: 8, width: contentWidth, height: 16)
+            heading.frame = NSRect(x: inset, y: 2, width: contentWidth, height: 17)
             value.frame = .zero
-            detail.frame = NSRect(x: inset, y: 26, width: contentWidth, height: bounds.height - 36)
+            detail.frame = NSRect(x: inset, y: 20, width: contentWidth, height: bounds.height - 24)
         } else if stacked {
             heading.frame = NSRect(x: inset, y: 2, width: contentWidth, height: 17)
             value.frame = NSRect(x: inset, y: 20, width: contentWidth, height: bounds.height - 24)

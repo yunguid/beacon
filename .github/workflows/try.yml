@@ -139,3 +139,20 @@ jobs:
       - run: swiftc -O try/ui.swift -o /tmp/ui
       - run: bash try/loctest.sh
         timeout-minutes: 8
+  wifi:
+    if: contains(github.event.head_commit.message, '[wifi]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash try/pretend.sh
+      - run: make app ARCHS=arm64
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/wifi.sh
+        timeout-minutes: 12

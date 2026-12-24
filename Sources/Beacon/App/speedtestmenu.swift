@@ -3,6 +3,10 @@ import AppKit
 // The speed test in the menu: its command, its result row and the run itself.
 
 extension AppDelegate {
+    /// The hidden row has this text too. AppKit gives a row that appears in an open menu the height
+    /// from before, and keeps it.
+    static let speedTestStarts = MenuReadout.detail(.result, "Measuring latency…")
+
     func updateSpeedTestRow(at now: TimeInterval = BandwidthClock.now()) {
         speedItem?.isHidden = !speedTestRunning && !(speedResultExpiresAt.map { now < $0 } ?? false)
     }
@@ -40,12 +44,12 @@ extension AppDelegate {
         speedControl = control
         speedTestRunning = true
         speedResultExpiresAt = nil
+        speedItem?.content = Self.speedTestStarts
         updateSpeedTestRow()
         watch.speedTest(isRunning: true, at: Date())
         bumpEpoch()
         pollProbes()
         updateSpeedAction()
-        speedItem?.content = .detail(.result, "Measuring latency…")
         let testIdentity = identity
         identityLock.lock(); let testPath = pathGeneration; identityLock.unlock()
         // Path changes are seen at once; identity changes (a new SSID or router) a poll later.
@@ -64,7 +68,7 @@ extension AppDelegate {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.speedControl === control, !control.isCancelled else { return }
                     switch p {
-                    case .latency: self.speedItem?.content = .detail(.result, "Measuring latency…")
+                    case .latency: self.speedItem?.content = Self.speedTestStarts
                     case .transfer(let direction, let mbps):
                         let rate = mbps.map { $0 < 10 ? String(format: " %.1f Mbps", $0) : String(format: " %.0f Mbps", $0) } ?? ""
                         self.speedItem?.content = .detail(.result, "Testing \(direction.rawValue)…\(rate)")
