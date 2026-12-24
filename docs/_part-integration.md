@@ -11,7 +11,7 @@ What the connected app does where the decisions left it open, or differently fro
 - **Sleep.** An outage that was confirmed before sleep stays open and ends with the first success after the Mac wakes. A failure that was not confirmed yet is dropped.
 - **The HTTPS fallback** counts like one more ping target. Its failure is loss only if it has worked on this network before. While a ping was answered in the last ten seconds, its result is ignored.
 - **A ping that was answered from inside the building** counts as lost for a target that has answered before.
-- **Speed test.** The diagnosis, the outage log and the notifications stand still until the first result after the test, and not only until its end. Until that result the reports hold only what is older than the test. A failed website check from before the test can be too old by then, and an outage would seem to be over.
+- **Speed test.** The diagnosis, the outage log and the notifications stand still until the first website result after the test, and not only until its end. A failed website check from before the test can be too old to count by then, and an outage would seem to be over.
 - **No history points without a link**, except during a confirmed outage. Then loss is 100% and health is 0.
 
 ## How Beacon works, "Activity levels"

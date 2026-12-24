@@ -482,7 +482,20 @@ private let start: TimeInterval = 4 * minute
         #expect(day.hasOutages((day.round(from: start), day.answer(from: start + 150), .internet)), "\(day.outages)")
     }
 
-    /// Without a link no result follows the test, and the lost link must still be noticed.
+    /// Where pings are blocked, a website is the first to show that the outage is over.
+    @Test func anOutageCanEndDuringASpeedTest() throws {
+        let day = Day(network: .init(pings: .silent))
+        day.play(until: start)
+        day.network = Day.dead
+        day.play(until: start + 120)
+        day.speedTest(for: 20) { day.network = .init(pings: .silent) }
+        day.play(until: start + 200)
+        let end = try #require(day.outages.first?.end)
+        let website = try #require(day.probes.websiteRounds.first { $0 >= start + 140 })
+        #expect(day.outages.count == 1 && abs(end - website) < 0.001, "\(day.outages)")
+    }
+
+    /// Without a link only failures follow the test, and the lost link must still be noticed.
     @Test func aLinkLostDuringASpeedTestIsAnOutage() {
         let day = Day()
         day.play(until: start)

@@ -61,8 +61,6 @@ struct ConnectionWatch {
 
     /// - Parameter started: when the ping was sent. A lost one is known only seconds later.
     mutating func ping(_ target: String, _ verdict: Latency.EchoVerdict, started: Date, at date: Date) -> Output {
-        if case .unmeasured = verdict { return Output() }
-        endTest(at: date)
         guard isMeasuring else { return Output() }
         switch verdict {
         case .wan(let ms):
@@ -82,7 +80,6 @@ struct ConnectionWatch {
     /// The HTTPS fallback runs while no ping is answered. One that ends after the pings are back
     /// says nothing new.
     mutating func fallback(_ ms: Double?, at date: Date) -> Output {
-        endTest(at: date)
         let target = "https"
         let pingsWork = lastReply.map { date.timeIntervalSince($0) < Configuration.monitoring.wanFreshFor } ?? false
         guard isMeasuring, !pingsWork else { return Output() }
@@ -153,7 +150,6 @@ struct ConnectionWatch {
 
     /// The link was lost, came back or belongs to another network now.
     mutating func networkChanged(to identity: Identity, at date: Date) -> Output {
-        endTest(at: date)
         answered = []
         lastReply = nil
         policy.settle(after: .networkChange)
@@ -169,14 +165,12 @@ struct ConnectionWatch {
         return Output(events: [.networkChanged(at: date, name: identity.networkName)])
     }
 
-    /// Nothing is measured from the start of a speed test to the first result after it. What was
-    /// found before stays. Until that result the reports hold only what is older than the test, and
-    /// websites that failed then would no longer count.
+    /// Nothing is measured from the start of a speed test to the first website result after it. What
+    /// was found before stays. Without that result a failed website check from before the test would
+    /// be too old to count, and an outage would seem to be over.
     mutating func speedTest(isRunning: Bool, at date: Date) {
         testIsOver = !isRunning
         if isRunning { testStarted = testStarted ?? date }
-        // Without a link there will be no result.
-        if isOffline { endTest(at: date) }
     }
 
     private mutating func endTest(at date: Date) {
