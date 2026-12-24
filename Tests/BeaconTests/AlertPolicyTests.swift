@@ -76,9 +76,9 @@ private struct Timeline {
     mutating func skip(_ duration: TimeInterval) { time += duration }
     mutating func settle(after interruption: AlertPolicy.Interruption) { policy.settle(after: interruption) }
     /// The link goes away and comes back. macOS reports a network change each time.
-    mutating func loseLink(for duration: TimeInterval, then scene: Scene, for rest: TimeInterval) {
+    mutating func loseLink(for duration: TimeInterval, radio: WiFiLinkState? = .notJoined, then scene: Scene, for rest: TimeInterval) {
         settle(after: .networkChange)
-        play(.noLink(), for: duration)
+        play(.noLink(radio), for: duration)
         settle(after: .networkChange)
         play(scene, for: rest)
     }
@@ -341,11 +341,17 @@ private let hour: TimeInterval = 3600
         #expect(day.log == [])
     }
 
-    @Test func offlineWithoutARadioReadingIsNotJudged() {
+    /// macOS can stop answering questions about the radio, and the Mac is without a network all the same.
+    @Test func lostLinkIsAnOutageWithoutARadioReadingToo() {
         var day = Timeline()
         day.play(.good, for: minute)
-        day.play(.noLink(nil), for: hour)
-        #expect(day.log == [])
+        day.loseLink(for: 10 * minute, radio: nil, then: .good, for: minute)
+        #expect(day.log == ["0:01:30 outage", "0:11:20 recovery"])
+        // The answer is only late: Wi-Fi was turned off.
+        day.settle(after: .networkChange)
+        day.play(.noLink(nil), for: 25)
+        day.play(.noLink(.off), for: hour)
+        #expect(day.alerts.count == 2)
     }
 
     @Test func firstSecondsAfterTheStartAreQuiet() {

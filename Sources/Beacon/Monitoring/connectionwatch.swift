@@ -16,6 +16,15 @@ extension Configuration {
     static let connectionWatch = ConnectionWatchConfig()
 }
 
+extension WiFiReading {
+    /// The reading, or nil when it is too old to say something about this moment. macOS sometimes
+    /// stops answering questions about the radio. The diagnosis, the alerts and the menu use the
+    /// same limit, so they never contradict each other.
+    func ifRecent(at now: Date, maxAge: TimeInterval = Configuration.faultFinder.maxAge) -> WiFiReading? {
+        abs(now.timeIntervalSince(at)) <= maxAge ? self : nil
+    }
+}
+
 struct ConnectionWatch {
     /// What one call has brought.
     struct Output: Equatable, Sendable {
@@ -114,13 +123,14 @@ struct ConnectionWatch {
         isOffline = identity.type == NetType.offline
         guard testStarted == nil else { return measured(at: date) }
         let watched = date.addingTimeInterval(-tested)
-        var reading = wifi
+        var reading = wifi?.ifRecent(at: date)
         reading?.at.addTimeInterval(-tested)
         let found = tracker.update(DiagnosisInput(identity: identity, wifi: reading, router: router,
                                                   internet: internet, loginPage: loginPage), at: watched)
         diagnosis = found
         let wasAsleep = policy.isAsleep
-        let alerts = policy.update(diagnosis: found, internet: internet, wifi: wifi, wifiInUse: identity.usesWiFi(wifi),
+        // The name of the interface does not get old.
+        let alerts = policy.update(diagnosis: found, internet: internet, wifi: reading, wifiInUse: identity.usesWiFi(wifi),
                                    allowed: allowed, at: watched)
         guard !policy.isAsleep else { return Output(alerts: alerts) }
         // The alerts wait only so long for a wake notice that does not come.

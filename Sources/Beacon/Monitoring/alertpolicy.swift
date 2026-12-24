@@ -231,6 +231,7 @@ struct AlertPolicy {
     ///   - internet: the health report that the fault finder got. The diagnosis names the place of
     ///     a fault, which can also be a slow or lossy connection. Only the report says whether the
     ///     internet is confirmed unreachable.
+    ///   - wifi: a reading of this moment, see `WiFiReading.ifRecent`.
     ///   - wifiInUse: Wi-Fi carries the traffic, see `Identity.usesWiFi`.
     ///   - allowed: `AlertSettings.allowed`. An alert that comes due while it is turned off is
     ///     dropped, so turning alerts on never replays an old one.
@@ -335,7 +336,8 @@ struct AlertPolicy {
                 // moments. So the link may already have been taken for lost, or the radio may
                 // have been off for a moment while the link still seemed to be there.
                 forget()
-            } else if wifi != nil, link == .present {
+            } else if link == .present {
+                // Without an answer about the radio too. An alert waits longer than any slow answer.
                 link = .lost
             }
             return false

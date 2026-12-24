@@ -18,6 +18,7 @@ private final class Day {
         set { conditions.network = newValue }
     }
     var radio = WiFiLinkState.joined
+    private var lastRadio: WiFiLinkState?
     /// macOS answers no question about the radio.
     var radioIsSilent = false
     var rssi = -60
@@ -67,6 +68,7 @@ private final class Day {
         guard !radioIsSilent else { return }
         let sample = WiFiSample(at: date(now), interface: "en0", ssid: name, bssid: bssid, rssi: rssi, noise: -92, txRateMbps: 780)
         keep(watch.add(WiFiReading(at: date(now), state: radio, sample: radio == .joined ? sample : nil)))
+        if radio != lastRadio { lastRadio = radio; update() }
     }
 
     private func update() {
@@ -345,6 +347,39 @@ private let start: TimeInterval = 4 * minute
         day.radio = .off
         day.play(for: 60)
         #expect(day.events == [])
+    }
+
+    /// The last reading was a weak signal. Then macOS does not answer for 20 minutes.
+    @Test func anOldReadingIsNoWeakSignal() {
+        let day = Day()
+        day.play(until: start)
+        day.rssi = -85
+        day.play(for: 10)
+        day.radioIsSilent = true
+        day.play(for: 20 * minute)
+        #expect(day.alertLog == [] && day.places.last?.place == FaultLocation.none)
+        day.radioIsSilent = false
+        day.play(for: 6 * minute)
+        #expect(day.alertKinds == [.weakWiFi])
+
+        let old = WiFiReading(at: Day.launch, state: .joined, sample: WiFiSample(at: Day.launch, interface: "en0", rssi: -85, noise: -92))
+        func row(after age: TimeInterval) -> MenuReadout { .wifi(old.ifRecent(at: Day.launch.addingTimeInterval(age))) }
+        #expect(row(after: 30) == .wifi(old))
+        #expect(row(after: 31) == .wifi(nil) && row(after: -31) == .wifi(nil))
+    }
+
+    @Test func aLinkLostWhileTheRadioIsSilentIsAnOutage() {
+        let day = Day()
+        day.play(until: start)
+        day.radioIsSilent = true
+        day.play(for: 2 * minute)
+        day.loseLink()
+        day.play(for: minute)
+        #expect(day.alertKinds == [.outage])
+        day.radioIsSilent = false
+        day.joinAgain()
+        day.play(for: minute)
+        #expect(day.outages.map(\.start) == [start + 2 * minute] && day.outages.first?.end != nil)
     }
 
     @Test func anOutageAfterWiFiWasOffBeginsWithTheNewLink() throws {
