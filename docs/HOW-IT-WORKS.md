@@ -450,9 +450,11 @@ The speed test measures download and upload against Cloudflare (`speed.cloudflar
 
 - Four connections run at once, because a single one often cannot fill a fast or lossy link.
 - Requests start at 64 KB and grow or shrink between 16 KB and 8 MB. Each should take about 0.75 seconds for download and 0.4 seconds for upload, or longer on a link with high latency.
+- Downloads skip the sizes between 1 and 2 MB. Cloudflare serves about 30 downloads of 1.1 to 2 MB to one address, and then refuses more of this size for an hour. One speed test could use up to 8 of them.
 - Throughput is the number of bytes that all connections moved per second, without the ramp-up. The ramp-up is one second, or four idle round trips if that is longer, and at most three seconds. At least the last half of the bytes always counts. When the data is used up, the tail in which connections finish one by one does not count.
-- Upload bytes count only when the server has confirmed them. Bytes that enter the send buffer would give about twice the real rate on a fast link.
-- A direction stops when throughput stays within 10% for two seconds after the ramp-up. It also stops after 12 seconds, when its data is used up, or after 8 seconds without data.
+- A fast link uses up its data in less than a second. Only its fastest half counts then: the stretch with half of the bytes that took the least time. Real connections sometimes lose the end of a request and send it again up to some seconds later. With this pause, a link of 100 Mbps could read less than 10.
+- Upload bytes count only when the server has confirmed them. Bytes that enter the send buffer would give about twice the real rate on a fast link. The bytes of a request then count evenly over its time. If they all counted at its end, the result would depend on where the last large requests end, and could read 25 to 40% low.
+- A direction stops when throughput stays within 10% for two seconds after the ramp-up, and the last requests took at least five times as long as the quickest one. It also stops after 12 seconds, when its data is used up, or after 8 seconds without data. When its data is used up, it does not wait for a last request that hangs.
 - Idle latency is measured before the test, and latency under load during each direction. It uses a separate connection. The value is the HTTP round trip minus the server time that Cloudflare reports.
 
 | Data use | Budget |
@@ -461,7 +463,9 @@ The speed test measures download and upload against Cloudflare (`speed.cloudflar
 | Very fast links (at least 150 Mbps when a direction reaches its limit) | Grows once for each direction, to 40 MB download and 64 MB in total |
 | Low Data Mode or a metered network such as an iPhone hotspot | 8 MB, never grows |
 
-Every request reserves its full size before it starts, and nothing is given back. The payload can therefore never exceed the budget. HTTP and TLS add about 1 to 3%. A direction can run out of data while its rate still rises. If the second half of the measurement is more than 10% faster than the first, the result is a lower limit and shows with `≥`.
+Every request reserves its full size before it starts, and nothing is given back. The payload can therefore never exceed the budget. HTTP and TLS add about 1 to 3%.
+
+A direction can use up its data before the link shows its full rate. The result is then a lower limit and shows with `≥`. This is the case when the second half of the measured bytes moved more than 30% faster than the first half. It is also the case while the last requests take less than five times as long as the quickest one. Each request waits for a round trip and for the server, and between short requests these waits hide the real rate.
 
 - If one direction fails, the result of the other stays as a **Partial test**, and the menu names the failure, such as **upload: timed out**.
 - A [change of network](#what-counts-as-a-new-network) stops the test and marks it as failed. The stats file still gets the event. Its rates must not be read as results for the first network.

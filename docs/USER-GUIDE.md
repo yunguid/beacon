@@ -155,7 +155,9 @@ A result looks like **Last test: 268↓ / 41↑ Mbps · 9ms, 38ms loaded**. It s
 | Connections from 150 Mbps | Up to 64 MB |
 | Low Data Mode, or a metered network such as an iPhone hotspot | Up to 8 MB |
 
-A result with `≥`, such as **≥480↓**, is a lower limit. The rate was still rising when the data was used up.
+A result with `≥`, such as **≥480↓**, is a lower limit. The data was used up before the connection showed its full rate.
+
+If the menu says **too many tests, try again later**, Cloudflare refuses more tests from your address for now. This can take an hour.
 
 ## History
 
