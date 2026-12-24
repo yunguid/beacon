@@ -118,6 +118,9 @@ import Testing
         #expect(good.ending == .complete && good.status == 200 && good.text() == "two\nlines\n")
         #expect(reply(.exited(6)).ending == .unresolved("curl 6 unresolved"))
         #expect(reply(.exited(28)).ending == .failed("curl 28"))
+        // A DNS server that never answers, and then a site that does not.
+        #expect(reply(.exited(28), stderr: "curl: (28) Resolving timed out after 8002 milliseconds").ending == .unresolved("curl 28 unresolved"))
+        #expect(reply(.exited(28), stderr: "curl: (28) Connection timed out after 8002 milliseconds").ending == .failed("curl 28"))
         #expect(reply(.exited(60)).ending == .failed("curl 60"))
         #expect(reply(.exited(63), "part\n200").ending == .tooLarge)
         #expect(reply(.exited(23)).ending == .unmeasured("curl 23 local: "))

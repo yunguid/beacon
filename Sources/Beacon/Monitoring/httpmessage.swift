@@ -20,12 +20,14 @@ struct HTTPFetchConfig {
     var maxFramingBytes = 65_536
     /// Most bytes taken from a connection at one time.
     var readBytes = 16_384
+    /// How long the system may take to name an address of a site that could not be reached in time.
+    var nameLimit: TimeInterval = 1
     /// Sent to the websites. It names the app but no version, system or person.
     var userAgent = "Mozilla/5.0 (compatible; Beacon)"
 }
 
 extension Configuration {
-    /// Limits for the replies to website and login page checks, and what those requests say.
+    /// Limits for website and login page checks, and what those requests say.
     static let httpFetch = HTTPFetchConfig()
 }
 
@@ -336,8 +338,9 @@ protocol HTTPConnection: AnyObject {
     func cancel(graceful: Bool)
 }
 
-/// Fetches one page and waits for it. The calling thread is held for at most the timeout, or
-/// `grace` longer when this Mac is too busy to keep time.
+/// Fetches one page and waits for it. The calling thread is held for at most the timeout. It can
+/// be `nameLimit` longer when there was no connection by then, and `grace` longer when this Mac is
+/// too busy to keep time.
 struct HTTPFetch {
     /// The handlers are short, so all fetches can share one queue.
     private static let sharedQueue = DispatchQueue(label: "beacon.http", qos: .utility, autoreleaseFrequency: .workItem)
@@ -352,6 +355,9 @@ struct HTTPFetch {
     var connect: (HTTPRequest, IPVersion?) -> HTTPConnection? = HTTPFetch.systemConnection
     /// Asked after a failure, before the network gets the blame.
     var canOpenSocket: () -> Bool = HTTPFetch.canOpenSocket
+    /// Whether the system finds an address for the host within so many seconds. A connection says
+    /// nothing while a DNS server does not answer, so this is asked when one was not made in time.
+    var nameResolves: (String, IPVersion?, TimeInterval) -> Bool = HTTPFetch.nameResolves
 
     func run(_ request: HTTPRequest, family: IPVersion?, timeout: TimeInterval) -> HTTPReply {
         let start = DispatchTime.now()
@@ -369,7 +375,11 @@ struct HTTPFetch {
         switch reply.ending {
         case .failed, .unresolved:
             // Running out of descriptors can also show as some other error, or as no answer at all.
-            if !canOpenSocket() { reply.ending = .unmeasured("cannot open a socket") }
+            if !canOpenSocket() {
+                reply.ending = .unmeasured("cannot open a socket")
+            } else if exchange.timedOutConnecting, !nameResolves(request.host, family, config.nameLimit) {
+                reply.ending = .unresolved("no DNS answer")
+            }
         case .complete, .tooLarge, .unmeasured, .proxied: break
         }
         return reply
@@ -395,6 +405,7 @@ struct HTTPFetch {
 extension HTTPFetch {
     static func systemConnection(to request: HTTPRequest, family: IPVersion?) -> HTTPConnection? { nil }
     static func proxySettings() -> [String: Any] { [:] }
+    static func nameResolves(_ host: String, family: IPVersion?, limit: TimeInterval) -> Bool { true }
 }
 #endif
 
@@ -405,6 +416,8 @@ private final class HTTPExchange: @unchecked Sendable {
 
     let done = DispatchSemaphore(value: 0)
     private(set) var reply = HTTPReply(ending: .unmeasured("not finished"))
+    /// Time ran out before the system reported a connection or an error.
+    private(set) var timedOutConnecting = false
 
     private let request: HTTPRequest
     private let family: IPVersion?
@@ -451,6 +464,7 @@ private final class HTTPExchange: @unchecked Sendable {
 
     func timeOut() {
         guard phase != .finished else { return }
+        timedOutConnecting = phase == .connecting
         // The system answers `checkRoute` without the network, so silence there is a local fault.
         finish(phase == .checkingRoute ? .unmeasured("no connection report") : .failed("timed out"))
     }

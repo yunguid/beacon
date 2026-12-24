@@ -422,8 +422,10 @@ enum Latency {
         case .exited(0): ending = .complete
         case .exited(let code) where isLocalCurlFailure(code: code, stderr: r.stderr):
             ending = .unmeasured("curl \(code) local: \(r.stderr.prefix(120))")
-        // curl(1): 6 = could not resolve host, 63 = more than --max-filesize.
+        // curl(1): 6 = could not resolve host, 28 = out of time, 63 = more than --max-filesize.
         case .exited(6): ending = .unresolved("curl 6 unresolved")
+        // While it connects or reads, it says "Connection timed out" or "Operation timed out".
+        case .exited(28) where r.stderr.contains("Resolving timed out"): ending = .unresolved("curl 28 unresolved")
         case .exited(63): ending = .tooLarge
         case .exited(let code): ending = .failed("curl \(code)")
         }

@@ -1,8 +1,9 @@
-// What HTTPFetch needs from the system: a connection, made with Network.framework, and the proxy
-// settings. It only translates. Every decision is in httpmessage.swift, which can be tested
-// without these frameworks.
+// What HTTPFetch needs from the system: a connection, made with Network.framework, the proxy
+// settings, and whether a name has an address. It only translates. Every decision is in
+// httpmessage.swift, which can be tested without these frameworks.
 
 import CFNetwork
+import dnssd
 import Foundation
 import Network
 import Security
@@ -17,6 +18,43 @@ extension HTTPFetch {
     static func proxySettings() -> [String: Any] {
         CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] ?? [:]
     }
+
+    /// Asks the DNS service of the Mac, which makes the lookups for the connections too. It answers
+    /// at once if it found the name a moment ago. true if it could not be asked, because that says
+    /// nothing about the name.
+    static func nameResolves(_ host: String, family: IPVersion?, limit: TimeInterval) -> Bool {
+        let lookup = NameLookup(), deadline = DispatchTime.now() + limit
+        // After the deadline nobody waits for the answer.
+        NameLookup.queue.async { if DispatchTime.now() < deadline { lookup.start(host, family: family) } }
+        defer { NameLookup.queue.async { lookup.stop() } }
+        return lookup.settled.wait(timeout: deadline) == .success
+    }
+}
+
+/// One question for the addresses of a host. All of it but the wait happens on one queue, where it
+/// must also end. After that no answer comes any more.
+private final class NameLookup: @unchecked Sendable {
+    /// Not the queue of the connections: `start` waits for the DNS service, and for a minute if that
+    /// hangs. As all lookups share this queue, no more than one thread can be caught there.
+    static let queue = DispatchQueue(label: "beacon.names", qos: .utility)
+
+    let settled = DispatchSemaphore(value: 0)
+    private var service: DNSServiceRef?
+
+    func start(_ host: String, family: IPVersion?) {
+        let ipv4 = DNSServiceProtocol(kDNSServiceProtocol_IPv4), ipv6 = DNSServiceProtocol(kDNSServiceProtocol_IPv6)
+        let protocols = family == .ipv4 ? ipv4 : family == .ipv6 ? ipv6 : ipv4 | ipv6
+        // An error is not the last word. The other family may still have an address.
+        let answer: DNSServiceGetAddrInfoReply = { _, _, _, error, _, _, _, context in
+            guard error == kDNSServiceErr_NoError, let context else { return }
+            Unmanaged<NameLookup>.fromOpaque(context).takeUnretainedValue().settled.signal()
+        }
+        guard DNSServiceGetAddrInfo(&service, 0, 0, protocols, host, answer, Unmanaged.passUnretained(self).toOpaque()) == kDNSServiceErr_NoError,
+              DNSServiceSetDispatchQueue(service, Self.queue) == kDNSServiceErr_NoError else { settled.signal(); return }
+    }
+
+    /// Also closes the connection to the DNS service.
+    func stop() { if let service { DNSServiceRefDeallocate(service) } }
 }
 
 final class SystemConnection: HTTPConnection {
