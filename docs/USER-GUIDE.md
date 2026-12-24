@@ -17,7 +17,7 @@ Some hotel and in-flight networks answer pings themselves. Beacon ignores such a
 **Connection health** estimates how well calls and other live work run on this connection. It covers the last minute, and newer measurements count more. A connection with 20ms latency, 50ms jitter and no loss scores 100%. With 5% loss the same connection scores 50%. The score is not a measured call quality.
 
 - A spinner takes the place of the score for about the first ten seconds on a network and after a wake.
-- A `⚠` means that something went wrong in the last seconds, such as lost replies, a jump in latency or websites that did not load.
+- A `⚠` means that something went wrong in the last seconds, such as lost replies, a jump in latency or websites that did not load. During an outage it stays.
 
 ## The menu
 
@@ -26,9 +26,9 @@ The rows from top to bottom:
 | Row | What it shows |
 | --- | --- |
 | First row, without a name | [Where a problem is](#where-a-problem-is) |
-| **Internet health** | The score, then the kind of probe, loss, jitter and round-trip time (RTT) |
+| **Internet health** | [The score, with loss, jitter and round-trip time](#internet-health-and-local-router) of the internet connection |
 | **N reconnects in past 5 mins** | Only after at least three reconnects in that time |
-| **Local router** | The same values for the way to your router |
+| **Local router** | [The same values](#internet-health-and-local-router) for the way to your router |
 | **Wi-Fi** | [Signal and link](#wi-fi). A Mac without Wi-Fi does not have this row. |
 | **Traffic** | Download and upload rate, as an average over about five seconds |
 | **Top apps** | [The apps that use the most bandwidth](#top-apps-and-peak) |

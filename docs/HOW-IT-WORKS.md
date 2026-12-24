@@ -23,6 +23,9 @@ One rule holds everywhere. A value that was not measured stays empty. It never c
 | Router | The device that connects your network to the internet |
 | Access point | The radio that your Mac talks to over Wi-Fi. It is often in the same box as the router. |
 | DNS | The service that finds the address for a name such as `google.com` |
+| DHCP | The service that gives your Mac its address in a network. Usually the router does it. |
+| TCP, TLS, HTTPS | The usual way to fetch a web page. TCP makes the connection, TLS proves who answers and encrypts it, and HTTPS asks for the page. |
+| Hop | One of the devices that pass a packet on, on its way through the internet |
 | IPv4, IPv6 | The older and the newer kind of internet address. Many websites work only over IPv4. |
 | Login page | The page of a hotel or cafe network that you must fill in first, also called a captive portal |
 | Probe | Any of the small tests that Beacon runs |
@@ -94,7 +97,7 @@ This is the longest time from the start of a fault until the menu shows it:
 | Packets vanish on a network that blocks pings | 18 s | 25 s |
 | Connections fail on a network that blocks pings | 3 s | 10 s |
 
-The numbers come from a simulation with 88 starting moments and three amounts of timer delay. `ProbeRhythmTests` repeats it with ten moments. Slow probing adds less than one slow interval, because the first failure brings back full speed.
+The numbers come from a simulation, which `ProbeRhythmTests` repeat. Slow probing adds less than one slow interval, because the first failure brings back full speed.
 
 ## Probes
 
@@ -118,9 +121,9 @@ While everything answers, the login page check and the website fetches run every
 
 ### How a ping is measured
 
-Beacon sends pings itself over an unprivileged ICMP socket and does not start `/sbin/ping`. The socket also sees replies to the pings of other apps. A reply counts only if its identifier, sequence number, source address and random payload match a request. The round-trip time comes from the receive timestamp of the kernel, as with `ping`. A monotonic clock checks it, so that a change of the clock cannot distort it.
+Beacon sends pings itself and does not start `/sbin/ping`. It needs no administrator access for that. Its socket also sees replies to the pings of other apps. A reply counts only if its identifier, sequence number, source address and random payload match a request. The time of arrival comes from the kernel, as with `ping`. A change of the clock in between cannot distort the result.
 
-The socket is read only when macOS reports a packet, so nothing wakes while none arrives. If the socket fails, the next ping opens a new one. If IPv4 ICMP sockets are not available, Beacon uses `/sbin/ping`. IPv6 has no such fallback, and its pings are then unmeasured.
+The socket is read only when macOS reports a packet, so nothing wakes while none arrives. If the socket fails, the next ping opens a new one. If macOS allows no such socket, Beacon uses `/sbin/ping` for IPv4. IPv6 pings are then unmeasured.
 
 A probe that Beacon could not run is *unmeasured*. Examples are a target whose name did not resolve, a helper that did not start and a ping whose socket failed. It never counts as lost, so a problem on the Mac cannot look like a bad network.
 
@@ -160,7 +163,7 @@ Hotel and in-flight networks often answer popular addresses such as `1.1.1.1` fr
 - It comes from at most three hops away.
 - It comes from at most six hops away and is at most 15ms slower than the last reply of the router to a ping. A router reply is used for seven seconds plus one probe interval, which is until just after the next one is due.
 
-The number of hops comes from the TTL of the reply.
+The number of hops comes from the TTL of the reply, a counter that each hop lowers by one.
 
 ## Connection health
 
@@ -248,7 +251,7 @@ The structure follows [ITU-T P.940, §7.1](https://www.itu.int/epublications/pub
 
 Loss counts only targets that answered at least once in the window. Rejected local answers and unmeasured probes are left out. So is a target whose loss is more than 10 percentage points above that of the others and less than 1% likely at their rate. A majority of the answering targets always stays. One server that limits pings can then not look like a bad connection. If no target has a trusted reply, loss is the share of rounds without a usable result. With the HTTPS fallback, a failed attempt counts as lost.
 
-Jitter compares replies of the same target, and the newer reply gives the date. If there is no such pair, it uses consecutive RTTs of the same transport. Latency uses the latest transport.
+Jitter compares each reply with the one before it from the same target. If no target answered twice, it compares the results of neighboring rounds. The score never mixes pings with the HTTPS fallback. It uses the kind that answered last.
 
 On battery the score follows two more rules, so that it means the same as on power:
 
@@ -275,9 +278,9 @@ If the router does not answer ICMP, Beacon tries DNS, TCP 443, TCP 80 and then I
 
 A router that has never answered is unavailable, and the row says why. One that answered and then falls silent shows as loss. Probes that the Mac cannot send are left out, unless the network itself cannot be reached. That counts as loss.
 
-- DNS sends a [nonrecursive root SOA query](https://www.rfc-editor.org/rfc/rfc1035.html) to the router itself. Any matching reply shows that the router is there, whatever its response code.
-- TCP measures the handshake or an explicit refusal, and sends no application data.
-- [DHCP INFORM](https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4.3) asks the IPv4 router for its settings. It gets, renews and releases no lease, and the reply is never applied.
+- DNS asks the router itself a small question, a [nonrecursive root SOA query](https://www.rfc-editor.org/rfc/rfc1035.html). Any matching reply shows that the router is there, whatever it says.
+- TCP measures how long it takes to open a connection or to get a refusal. It sends no data.
+- [DHCP INFORM](https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4.3) asks the router for the network settings. The reply is never applied, and the address of the Mac stays as it is.
 - DHCP is skipped if the router has an IPv6 address, if the Mac has no real IPv4 address, or if macOS denies the socket.
 
 Each of these probes has a deadline of one second and cannot leave the local network. Their times include the work of the router or of the Mac, so they cannot be compared with a ping. The menu and the stats file name the protocol. These times are never used to detect [local answers](#local-answers).
@@ -603,4 +606,4 @@ Beacon should run for weeks without a restart:
 | Open files exceed | 1,000, or half the limit of the process if that is lower |
 | Threads exceed | 300 |
 | Memory footprint exceeds | 1.5 GB |
-| The main thread does not answer for | 2 minutes |
+| The main thread does not answer for | 2 minutes. The restart then follows within 3 more, because the watchdog looks only once a minute. |

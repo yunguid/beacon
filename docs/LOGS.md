@@ -173,7 +173,7 @@ uptime=8.25h fds=24 threads=9 footprint=31.2MB last_probe=2s ago cpu=61.3s(0.21%
 | `suppressed_log_lines` | Repeated warnings that were left out |
 | `level` | The [activity level](HOW-IT-WORKS.md#activity-levels): `menuOpen`, `trouble`, `normal` or `onBattery` |
 
-The numbers above are invented.
+The numbers are only an example.
 
 ### Probe results
 
