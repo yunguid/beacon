@@ -30,7 +30,7 @@ extension AppDelegate: NSMenuDelegate {
         topAppsItem = row(.row(.topApps, value: "measuring…"))
         peakItem = row(.row(.peak, value: "—"))
         menu.addItem(.separator())
-        speedItem = row(.detail(.result, ""))
+        speedItem = row(Self.speedTestStarts)
         speedItem?.isHidden = true
         let speedTest = KeepOpenMenuItem(title: speedActionTitle(), action: #selector(runSpeedTest), keyEquivalent: "")
         speedTest.target = self; speedTest.isEnabled = false; menu.addItem(speedTest); speedActionItem = speedTest

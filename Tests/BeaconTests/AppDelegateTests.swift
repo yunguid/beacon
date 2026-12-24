@@ -85,6 +85,16 @@ import Testing
         #expect(rowIs("Run speed test", enabled: true))
     }
 
+    /// Otherwise the row would lie over its neighbors, with an empty space at the end of the menu.
+    @Test func theSpeedTestRowHasItsHeightBeforeItAppears() throws {
+        let app = AppDelegate()
+        _ = app.makeMenu()
+        let row = try #require(app.speedItem), height = try #require(row.view).frame.height
+        #expect(row.isHidden)
+        row.content = .detail(.result, "Testing download… 100 Mbps")
+        #expect(row.view?.frame.height == height)
+    }
+
     /// The rows below it are averages that move every ten seconds, so the latest reports differ from them.
     @Test func theFirstRowHasTheNumbersOfTheRowsBelow() {
         let app = AppDelegate()
