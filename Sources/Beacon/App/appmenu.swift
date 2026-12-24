@@ -92,7 +92,6 @@ extension AppDelegate: NSMenuDelegate {
             topAppsItem?.content = .row(.topApps, value: "waiting for network…")
             return
         }
-        diagnosisItem?.content = .diagnosis(watch.diagnosis)
         let reconnectCount = reconnects.count()
         reconnectsItem?.isHidden = reconnectCount < Configuration.monitoring.reconnectWarningCount
         let reconnectMinutes = String(format: "%g", Configuration.monitoring.reconnectWindow / 60)
@@ -101,12 +100,13 @@ extension AppDelegate: NSMenuDelegate {
         var report = shownHealth
         report?.latencyMs = shownLatency
         report?.latencySources = shownLatency == nil ? [] : (lastLatSrc == LatencySource.icmp.rawValue ? [.icmp] : [.http])
+        let routerReport = reports.router == nil ? nil : localHealthDisplay.shown
+        diagnosisItem?.content = .diagnosis(watch.diagnosis(internet: report, router: routerReport))
         // Without a network every check fails, and a reason such as "IPv4" would name the wrong fault.
         healthItem?.content = identity.type == NetType.offline
             ? .health(.health, score: report?.score, parts: ["no network connection"], status: "no network connection")
             : healthMenuReadout(report)
-        localHealthItem?.content = localHealth.menuReadout(router: identity.localRouter?.address,
-                                                           report: reports.router == nil ? nil : localHealthDisplay.shown)
+        localHealthItem?.content = localHealth.menuReadout(router: identity.localRouter?.address, report: routerReport)
         localHealthItem?.toolTip = identity.localRouter.map { "Router: \($0.address) on \($0.interface). Same scoring thresholds as internet health." }
         rateItem?.content = .row(.traffic, value: "\(fmtRate(bandwidth.display.down))↓ / \(fmtRate(bandwidth.display.up))↑")
         let peak = bandwidth.peak

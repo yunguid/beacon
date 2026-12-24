@@ -164,6 +164,7 @@ These limits in `FaultFinderConfig` come from the same simulations:
 | `delayPenalty` | 10% of the score | That is about 380 ms of delay, or 100 ms with 140 ms of jitter. Normal connections stay far below. |
 | `endShare` | 0.6 | With one limit for start and end, the row changed five times as often at 300 ms. It then named the place only half of the time. |
 | `margin` | 0.35 | About three lost router probes. With 0.25, chance named a wrong place more often. With 0.45, naming took about a quarter longer. |
+| `lookupLoss` | 10% | Lookups are sent again after some seconds. When lost packets alone made all of them fail, the pings lost at least 14%. |
 | `ownLossHalfLife` | 3 minutes | With 10 minutes Beacon learned too slowly how much a router usually drops. With 1 minute, normal loss made good routers look unreliable. |
 | `holdFor` | 10 seconds | With 5 seconds the row changed two to three times as often under heavy loss. |
 

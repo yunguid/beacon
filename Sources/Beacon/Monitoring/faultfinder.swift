@@ -23,6 +23,9 @@ struct FaultFinderConfig: Equatable, Sendable {
     /// probe reads as 0.13. The router gets one probe where the internet gets five, so with a smaller
     /// value chance would decide too often. With a larger one the answer takes longer.
     var margin = 0.35
+    /// Loss from which on lookups can fail because their packets get lost. With less it is DNS that
+    /// fails: lookups are sent again after some seconds, and interruptions that long cost more pings.
+    var lookupLoss = 0.10
     /// The usual loss of the router is an average in which older loss counts half after this time.
     var ownLossHalfLife: TimeInterval = 180
     /// An answer must be the same for this long before the line changes. Outages show at once.
@@ -149,8 +152,8 @@ enum FaultFinder {
     private static func outage(_ input: DiagnosisInput, _ internet: HealthReport, _ lossSide: Side?, _ config: FaultFinderConfig) -> Row {
         // Websites load over IPv6 through the same link and router.
         if internet.ipv4Unavailable, internet.ipv6Reachable { return .onlyIPv6 }
-        // So do pings that still answer. Under heavy loss lookups fail too, and then DNS is not the cause.
-        if internet.dnsFailing, internet.loss < config.loss { return .namesFail }
+        // So do pings that still answer.
+        if internet.dnsFailing, internet.loss < config.lookupLoss { return .namesFail }
         guard let router = input.router else { return .downUnclear }
         // Pings that still come back have crossed the link, so then the router loses only its own probes.
         let pingsWork = internet.latencySources == [.icmp] && internet.loss < config.loss
@@ -262,7 +265,8 @@ enum FaultFinder {
         return lines
     }
 
-    private static func number(_ value: Double?) -> Int? { value.flatMap { Int(exactly: $0.rounded()) } }
+    /// Rounded like the rows below, which use "%.0f".
+    private static func number(_ value: Double?) -> Int? { value.flatMap { Int(exactly: $0.rounded(.toNearestOrEven)) } }
 }
 
 private extension HealthReport {
@@ -330,6 +334,13 @@ struct DiagnosisTracker {
             ownLoss += (router.loss - ownLoss) * (1 - exp2(-elapsed / config.ownLossHalfLife))
         }
         last = (now, input)
+        return FaultFinder.describe(shown, input)
+    }
+
+    /// The shown answer with these reports as its evidence. nil until the first update.
+    func diagnosis(internet: HealthReport?, router: HealthReport?) -> Diagnosis? {
+        guard var input = last?.input else { return nil }
+        input.internet = internet; input.router = router
         return FaultFinder.describe(shown, input)
     }
 
