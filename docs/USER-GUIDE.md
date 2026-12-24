@@ -188,7 +188,7 @@ Beacon tells you when something about your connection is worth knowing. Notifica
 
 | Notification | When it comes |
 | --- | --- |
-| **No internet connection** | No website has loaded for about half a minute. The text names the likely cause. |
+| **No internet connection** | No website has loaded for 30 to 60 seconds. The text names the likely cause. |
 | **No network connection** | The Mac lost its network and has not found another one. |
 | **Login needed** | The network has asked for a login for two minutes. |
 | **Back online** | The internet has worked again for 20 seconds after one of the three above. The text says how long it was down. |

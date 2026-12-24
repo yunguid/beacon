@@ -90,7 +90,7 @@ All limits and intervals are values in the types below. Each has one instance in
 | `WakeConfig` | `Support/wakeschedule.swift` | How early or late a job may run to share a wake |
 | `TroubleConfig` | `Monitoring/liveprobes.swift` | Which signs bring back full speed, and for how long |
 | `AppSamplingConfig` | `Monitoring/appbandwidth.swift` | Length of the first measurement and the delay after the menu opens |
-| `HTTPFetchConfig` | `Monitoring/httpmessage.swift` | Size limits for replies and the `User-Agent` of the website checks |
+| `HTTPFetchConfig` | `Monitoring/httpmessage.swift` | Size limits for replies, the wait for a missing DNS answer, and the `User-Agent` of the website checks |
 | `SignalQualityConfig` | `Shared/WiFiTypes.swift` | Limits of signal and noise for each rating |
 | `WiFiSamplerConfig` | `Monitoring/wifisource.swift` | Time limit for a roam, reuse of names, spacing of new connections to the Wi-Fi service, and the limit for a slow reading |
 | `FaultFinderConfig` | `Monitoring/faultfinder.swift` | Limits of loss and delay for naming a place, and how long a problem must last |
@@ -201,13 +201,21 @@ If something differs from the text, write down the number of the check, the time
 
 6. **The history has the same outage.** Click the notification. The history window opens in front and shows the outage from the moment when you unplugged the cable, not from the notification on. Its row says **Still going**. Plug the cable in. About 20 seconds after the internet works, one **Back online** comes, and the outage gets its end.
 
-7. **A silent DNS server is named.** The first command shows your present DNS servers, so write them down if there are any. The second one names a server that never answers. Within about a minute the first row says that DNS is not working. The last command puts the setting back. If you had servers of your own, name them instead of `Empty`. The score is back within a minute. The service may have another name than `Wi-Fi`, which `networksetup -listallnetworkservices` shows.
+7. **A silent DNS server is named.** The first command shows your present DNS servers, so write them down if there are any. The second one names a server that never answers. The third one makes macOS forget the names that it knows, and asks for your password.
 
    ```bash
    networksetup -getdnsservers Wi-Fi
    networksetup -setdnsservers Wi-Fi 192.0.2.1
+   sudo killall -HUP mDNSResponder
+   ```
+
+   Within about a minute the first row says that DNS is not working, and the log has `no DNS answer` for the websites. No notification comes in the first three minutes, because Beacon waits longer when an outage follows another one. Now put the setting back. If you had servers of your own, name them instead of `Empty`. The score is back within a minute.
+
+   ```bash
    networksetup -setdnsservers Wi-Fi Empty
    ```
+
+   If macOS does not know the service `Wi-Fi`, look for its name with `networksetup -listallnetworkservices`. If it wants administrator rights, put `sudo` in front.
 
 8. **Wi-Fi off is no outage.** Switch Wi-Fi off for a minute. The Wi-Fi row says **Off** at once, and the first row says that Wi-Fi is off. No notification comes. Switch it on again. Within seconds the latency is back.
 

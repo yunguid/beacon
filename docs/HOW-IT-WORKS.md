@@ -93,11 +93,12 @@ This is the longest time from the start of a fault until the menu shows it:
 | All packets vanish | 26 s | 33 s |
 | Connections fail at once | 8 s | 15 s |
 | A login page appears | 11 s | 18 s |
-| Names no longer resolve | 20 s | 24 s |
+| The DNS server refuses every name | 20 s | 24 s |
+| The DNS server stays silent | 38 s | 43 s |
 | Packets vanish on a network that blocks pings | 18 s | 25 s |
 | Connections fail on a network that blocks pings | 3 s | 10 s |
 
-The numbers come from a simulation, which `ProbeRhythmTests` repeat. Slow probing adds less than one slow interval, because the first failure brings back full speed.
+The numbers come from a simulation. `ProbeRhythmTests` repeat it for every row but the silent DNS server. Slow probing adds less than one slow interval, because the first failure brings back full speed.
 
 ## Probes
 
@@ -543,7 +544,7 @@ Time in which nothing is known counts neither towards an outage nor towards a re
 
 ### Outage and recovery
 
-Beacon needs 10 to 35 seconds to confirm an outage, and a little longer on battery. The outage must then last another 15 seconds. A login page must last 2 minutes, because macOS opens its own window for it.
+Beacon first has to confirm an outage, which takes [at most about 40 seconds](#how-soon-an-outage-shows). The outage must then last another 15 seconds. A login page must last 2 minutes, because macOS opens its own window for it.
 
 An outage is over when the internet has worked for 20 seconds. This is longer than one round of website checks. In a shorter time, answered pings could look like a recovery while no website opens.
 

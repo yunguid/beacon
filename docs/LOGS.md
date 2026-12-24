@@ -191,7 +191,8 @@ A website or login page check says how it ended:
 | `no IPv6 route` | The Mac has no route to the IPv6 internet. | failed |
 | `timed out` | The name was found, but there was no complete reply before the deadline. | failed |
 | `TLS -9807` | Wrong certificate or another TLS error, with its number | failed |
-| `unresolved DNS -65554` | The name was not found, or the DNS server did not answer. | failed, and marked as unresolved |
+| `unresolved DNS -65554` | The lookup of the name failed. The number is from macOS. | failed, because of DNS |
+| `no DNS answer` | There was no connection before the deadline, and no address for the name within one more second. | failed, because of DNS |
 | `not HTTP`, `bad header`, `bad chunk` and similar | Not a correct HTTP reply | failed |
 | `no reply`, `reply cut short` | The connection ended too early. | failed |
 | `reply too large` | More than 64 KB. For the login page check, a page this large with status 200 is a login page. | failed |
@@ -199,4 +200,4 @@ A website or login page check says how it ended:
 | `this Mac stalled` | The check did not end 2 seconds after its deadline. | unmeasured |
 | `cannot force IP version`, `no connection report` | macOS did not do or say what the check needs. | unmeasured |
 
-If [`curl` runs a check](ARCHITECTURE.md#website-checks), the log has its exit code instead. `curl 28` is a timeout, and `unresolved` behind a code means that the name was not found. Both count as failed. `curl hung` and a code with the word `local` count as unmeasured.
+If [`curl` runs a check](ARCHITECTURE.md#website-checks), the log has its exit code instead. `curl 28` is a timeout, and `unresolved` behind a code means that the lookup of the name failed. Both count as failed. `curl hung` and a code with the word `local` count as unmeasured.
