@@ -113,7 +113,7 @@ A reset of a tracker keeps its configuration. If you change the calibration of t
 
 ## Testing
 
-`make test` runs every suite. On the Macs of GitHub it takes about eight minutes. They have only three cores and run one test at a time:
+`make test` runs every suite. On the Macs of GitHub it takes about ten minutes. They have only three cores and run one test at a time:
 
 ```bash
 make test SWIFT_TEST_FLAGS=--no-parallel
