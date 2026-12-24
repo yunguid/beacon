@@ -26,6 +26,9 @@ private final class SimLink: @unchecked Sendable {
     var nextFree = BandwidthClock.now()
     var failWith: Error?
     var stallAfterBytes: Int?
+    /// From this many bytes on, the link has another rate.
+    var change: (afterBytes: Int, bytesPerSecond: Double)?
+    var largestRequest = 0
     var moved = 0
     /// Ground truth: when each chunk finished crossing the link.
     var delivered: [(t: TimeInterval, bytes: Int)] = []
@@ -50,12 +53,21 @@ private final class SimTransport: SpeedTransport, @unchecked Sendable {
     let link: SimLink
     private let lock = NSLock()
     private var cancelled = false
-    init(_ link: SimLink) { self.link = link }
+    private var requests = 0
+    /// After this many requests, the next one never ends.
+    private let hangsAfter: Int
+    init(_ link: SimLink, hangsAfter: Int = .max) { self.link = link; self.hangsAfter = hangsAfter }
 
     private var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 
     func transfer(_ direction: SpeedDirection, size: Int, timeout: TimeInterval, onBytes: @escaping (Int) -> Void) throws {
         if let e = link.lock.withLock({ link.failWith }) { throw e }
+        link.lock.withLock { link.largestRequest = max(link.largestRequest, size) }
+        requests += 1
+        while requests > hangsAfter {
+            if isCancelled { throw SpeedTestError.cancelled }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
         sleepExactly(link.rtt)
         let deadline = Date().addingTimeInterval(timeout)
         var sent = 0
@@ -66,6 +78,7 @@ private final class SimTransport: SpeedTransport, @unchecked Sendable {
             let n = min(chunk, size - sent)
             let (doneAt, stalled) = link.lock.withLock { () -> (TimeInterval, Bool) in
                 if link.stallAfterBytes.map({ link.moved >= $0 }) == true { return (0, true) }
+                if let change = link.change, link.moved >= change.afterBytes { link.bytesPerSecond = change.bytesPerSecond }
                 // While a transfer runs, the line does not wait for this thread to wake up.
                 let start = sent == 0 ? max(BandwidthClock.now(), link.nextFree) : link.nextFree
                 link.nextFree = start + Double(n) / link.bytesPerSecond
@@ -103,6 +116,32 @@ private func fastConfig(budget: Int = 4_000_000, maxBudget: Int? = nil) -> Speed
     return c
 }
 
+/// The simulated link works in real time, so one short stop of a busy Mac can spoil a measurement.
+/// It gets three attempts. A mistake of the engine spoils all of them.
+private func threeAttempts<T>(_ measure: () -> T, until isRight: (T) -> Bool) -> T {
+    var result = measure()
+    for _ in 1...2 where !isRight(result) { result = measure() }
+    return result
+}
+
+private func isNear(_ mbps: Double?, _ truth: Double, within share: Double) -> Bool {
+    mbps.map { abs($0 - truth) / truth < share } ?? false
+}
+
+/// Three measurements of one phase, each with a new link, in the order of their error against what the
+/// link really carried. The one in the middle does not depend on one short stop of a busy Mac.
+private func threePhases(_ direction: SpeedDirection, mbps: Double, rtt: TimeInterval = 0.01, budget: Int,
+                         config: SpeedTestConfig) -> [(phase: SpeedPhaseResult, error: Double)] {
+    (1...3).map { _ in
+        let link = SimLink(mbps: mbps, rtt: rtt)
+        let phase = SpeedTest.runPhase(direction, config: config, budget: ByteBudget(limit: budget), idleRTTms: rtt * 1000,
+                                       makeTransport: { SimTransport(link) }, control: SpeedTestControl(),
+                                       isCurrentNetwork: { true }, progress: { _ in })
+        let truth = link.trueRateOfLastHalf()
+        return (phase, ((phase.mbps ?? 0) - truth) / truth)
+    }.sorted { $0.error < $1.error }
+}
+
 // MARK: - Pure parts
 
 @Suite struct ThroughputMeterTests {
@@ -110,9 +149,10 @@ private func fastConfig(budget: Int = 4_000_000, maxBudget: Int? = nil) -> Speed
         var m = ThroughputMeter()
         for i in 0...100 { m.add(1000, at: Double(i) * 0.01) }  // 100 KB/s for 1s
         #expect(m.total == 101_000)
-        let r = m.rate(from: 0.2, to: 0.8)!
-        #expect(abs(r - 100_000) / 100_000 < 0.1)
-        #expect(abs(m.time(reaching: 51_000)! - 0.5) < 0.06)
+        // Bytes that share a point must not move in time: a fast link spends its budget in a few points.
+        let r = m.rate(from: 0.5, to: 1)!
+        #expect(abs(r - 100_000) / 100_000 < 0.02)
+        #expect(abs(m.time(reaching: 51_000)! - 0.5) < 0.01)
     }
 
     @Test func coalescesSoMemoryStaysBounded() {
@@ -121,6 +161,49 @@ private func fastConfig(budget: Int = 4_000_000, maxBudget: Int? = nil) -> Speed
         #expect(m.total == 1_000_000)
         let r = m.rate(from: 2, to: 8)!
         #expect(abs(r - 100_000) / 100_000 < 0.05)
+    }
+
+    @Test func uploadBytesCountOverTheTimeOfTheirRequest() {
+        var m = ThroughputMeter()
+        m.beginUpload(1, at: 0)
+        m.beginUpload(2, at: 1)
+        m.confirmUpload(1, bytes: 2000, at: 2)
+        #expect(m.total == 2000)
+        #expect(m.firstByteAt == 2)
+        m.confirmUpload(2, bytes: 4000, at: 3)
+        #expect(m.lastByteAt == 3)
+        #expect(m.cumulative(at: 1) == 1000)
+        #expect(m.cumulative(at: 2) == 4000)
+        #expect(m.rate(from: 2, to: 3) == 2000)
+        #expect(abs(m.time(reaching: 4000)! - 2) < 0.001)
+        #expect(m.time(reaching: 6001) == nil)
+    }
+
+    @Test func uploadsAreCompleteUpToTheOldestOpenRequest() {
+        var m = ThroughputMeter()
+        #expect(m.complete(at: 5) == 5)
+        m.beginUpload(1, at: 0)
+        m.beginUpload(2, at: 0.2)
+        #expect(m.complete(at: 0.5) == 0)
+        m.confirmUpload(1, bytes: 1000, at: 0.5)
+        #expect(m.complete(at: 0.6) == 0.2)
+        m.abandonUpload(2)
+        #expect(m.complete(at: 0.7) == 0.7)
+        #expect(m.total == 1000)
+    }
+
+    @Test func uploadThatHangsIsNotWaitedFor() {
+        var m = ThroughputMeter()
+        m.beginUpload(1, at: 0)
+        m.beginUpload(2, at: 0)
+        m.confirmUpload(2, bytes: 1000, at: 0.5)
+        #expect(m.complete(at: 1.9) == 0)
+        #expect(m.complete(at: 2.1) == 2.1)
+        // On a slow link every request takes long. That is no reason to leave one out.
+        m.beginUpload(2, at: 2)
+        m.confirmUpload(2, bytes: 1000, at: 5)
+        #expect(m.complete(at: 8.9) == 0)
+        #expect(m.complete(at: 9.1) == 9.1)
     }
 
     @Test func stabilityNeedsSteadyRateAfterWarmup() {
@@ -190,15 +273,18 @@ private func fastConfig(budget: Int = 4_000_000, maxBudget: Int? = nil) -> Speed
         let link = SimLink(mbps: 40)
         // One late wake of a busy Mac spoils the two seconds that count as steady. Leave time for more.
         var c = fastConfig(budget: 100_000_000); c.maxPhase = 12
-        let r = SpeedTest.run(config: c, makeTransport: { SimTransport(link) })
-        let down = try! #require(r.download?.mbps), up = try! #require(r.upload?.mbps)
-        #expect(abs(down - 40) / 40 < 0.15, "download \(down)")
-        #expect(abs(up - 40) / 40 < 0.2, "upload \(up)")
+        let r = threeAttempts { SpeedTest.run(config: c, makeTransport: { SimTransport(link) }) } until: {
+            isNear($0.download?.mbps, 40, within: 0.15) && isNear($0.upload?.mbps, 40, within: 0.2)
+        }
+        #expect(isNear(r.download?.mbps, 40, within: 0.15), "download \(String(describing: r.download?.mbps))")
+        #expect(isNear(r.upload?.mbps, 40, within: 0.2), "upload \(String(describing: r.upload?.mbps))")
         #expect(r.download?.stable == true)
         #expect(r.download?.budgetLimited == false)
         #expect(r.idleLatencyMs == 12)
         // Stopped on stability long before spending the budget.
         #expect(r.bytesReserved < c.budgetBytes)
+        // Four requests of 0.15 s share 5 MB/s, so they stop growing long before the limit of 1 MB.
+        #expect(link.largestRequest < 600_000, "\(link.largestRequest)")
         #expect(r.status == .ok)
     }
 
@@ -272,18 +358,55 @@ private func fastConfig(budget: Int = 4_000_000, maxBudget: Int? = nil) -> Speed
 
     @Test func fastLinkIsMeasuredOnItsSteadyPartNotItsRamp() {
         // A budget that runs out during ramp-up: the result must match what the link actually
-        // carried at its end, not be dragged down by the start.
-        let link = SimLink(mbps: 400)
-        var c = fastConfig(budget: 20_000_000); c.maxDownloadShare = 1
-        let phase = SpeedTest.runPhase(.download, config: c, budget: ByteBudget(limit: c.budgetBytes), idleRTTms: 10,
+        // carried at its end, not be dragged down by the start. With the ramp it reads 15% low here.
+        let runs = threePhases(.download, mbps: 200, rtt: 0.02, budget: 8_000_000, config: fastConfig())
+        #expect(abs(runs[1].error) < 0.08, "\(runs.map(\.error))")
+        #expect(runs.contains { !$0.phase.budgetLimited }, "a flat link must not be reported as a lower bound")
+    }
+
+    @Test func downloadOfFewMegabytesReadsItsRealRate() {
+        // 5 MB last 0.2 seconds here. Bytes that count 50 ms too early or too late made this read 33% low.
+        let runs = threePhases(.download, mbps: 200, budget: 5_000_000, config: .lowData)
+        #expect(abs(runs[1].error) < 0.1, "\(runs.map(\.error))")
+        #expect(runs.contains { !$0.phase.budgetLimited })
+    }
+
+    @Test func uploadDoesNotDependOnWhereItsLastRequestsEnd() {
+        // When all bytes of a request counted at its end, this read 24% low.
+        let runs = threePhases(.upload, mbps: 100, budget: 12_000_000, config: .standard)
+        #expect(abs(runs[1].error) < 0.1, "\(runs.map(\.error))")
+        #expect(runs.contains { !$0.phase.budgetLimited })
+    }
+
+    @Test func rateThatStillClimbsWhenTheBudgetEndsIsALowerBound() {
+        let link = SimLink(mbps: 50)
+        link.change = (afterBytes: 2_000_000, bytesPerSecond: 25_000_000)
+        let phase = SpeedTest.runPhase(.download, config: fastConfig(), budget: ByteBudget(limit: 4_000_000), idleRTTms: 10,
                                        makeTransport: { SimTransport(link) }, control: SpeedTestControl(),
                                        isCurrentNetwork: { true }, progress: { _ in })
-        let down = try! #require(phase.mbps)
-        let truth = link.trueRateOfLastHalf()
-        // The engine also leaves out the drain, so the windows differ slightly; including the
-        // ramp, the bug this guards against, read 20–40% low.
-        #expect(abs(down - truth) / truth < 0.15, "measured \(down), link carried \(truth)")
-        #expect(!phase.budgetLimited, "a flat link must not be reported as a lower bound")
+        #expect(phase.budgetLimited)
+    }
+
+    @Test func budgetSpentOnShortRequestsGivesALowerBound() {
+        // The 8 MB are gone while half of the time still goes into the waits between requests. The last
+        // requests are cut short, so the rate no longer climbs.
+        let link = SimLink(mbps: 400, rtt: 0.03, latencyMs: 30)
+        let r = SpeedTest.run(config: .lowData, makeTransport: { SimTransport(link) })
+        #expect(r.download?.budgetLimited == true)
+        #expect(r.upload?.budgetLimited == true)
+    }
+
+    @Test func uploadGoesOnWhenOneConnectionHangs() {
+        let phase = threeAttempts {
+            let link = SimLink(mbps: 30)
+            var made = 0
+            return SpeedTest.runPhase(.upload, config: .standard, budget: ByteBudget(limit: 100_000_000), idleRTTms: 10, makeTransport: {
+                made += 1
+                return SimTransport(link, hangsAfter: made == 3 ? 2 : .max)
+            }, control: SpeedTestControl(), isCurrentNetwork: { true }, progress: { _ in })
+        } until: { $0.stable && isNear($0.mbps, 30, within: 0.12) }
+        #expect(isNear(phase.mbps, 30, within: 0.12), "upload \(String(describing: phase.mbps))")
+        #expect(phase.stable)
     }
 
     @Test func reportedBudgetIsTheOneThatApplied() {

@@ -341,3 +341,19 @@ jobs:
           persist-credentials: false
       - run: make test SWIFT_TEST_FLAGS=--no-parallel
         timeout-minutes: 18
+  shape:
+    if: contains(github.event.head_commit.message, '[shape]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git worktree add ../old 75dd598 && make -C ../old app ARCHS=arm64 & make app ARCHS=arm64; wait
+      - run: bash try/shape.sh
+        timeout-minutes: 18
