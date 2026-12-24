@@ -120,8 +120,8 @@ enum Latency {
 
     // MARK: - Measurement cycle
 
-    /// While everything answers, the website and captive checks (two HTTPS handshakes and three
-    /// helper processes) run every this many cycles; any sign of trouble makes them run every cycle.
+    /// While everything answers, the website and captive checks (three new connections, two of them
+    /// with TLS) run every this many cycles. Any sign of trouble makes them run every cycle.
     static let websiteCheckEvery = Configuration.monitoring.websiteCheckEvery
 
     /// Pure: whether the next cycle should fetch the websites and the captive check.
@@ -315,49 +315,52 @@ enum Latency {
 
     static func checkInternet(_ site: InternetSite, family: IPVersion?,
                               hasIPv6Route: () -> Bool = Latency.hasIPv6Route) -> InternetCheck {
-        // Without an IPv6 route curl can only fail to connect; say so without launching it.
-        // The family is still recorded as failed, so the verdicts are the ones curl gave.
+        // Without an IPv6 route the fetch can only fail to connect, so say that without starting
+        // it. The family is still recorded as failed, as it is when the fetch fails.
         if family == .ipv6, !hasIPv6Route() {
             return InternetCheck(outcome: .failed(noIPv6RouteReason), seconds: 0)
         }
+        guard let request = websiteRequest(site) else { return InternetCheck(outcome: .unmeasured("bad address"), seconds: 0) }
         let t0 = Date()
-        // -q disables user curlrc overrides. TLS verification stays enabled; no redirects,
-        // cookies, or local cache. The nonce and no-cache header also avoid proxy cache hits.
-        // Family checks go directly to the destination, never via an environment-configured proxy.
-        let r = runProcess("/usr/bin/curl", [
-            "-q",
-        ] + (family.map { [$0.curlFlag, "--noproxy", "*"] } ?? []) + [
-            "-sS", "--proto", "=https", "--max-time", String(Int(internetWait)),
-            "--max-redirs", "0", "--max-filesize", "65536",
-            "-H", HTTPHeader.cacheControlArgument, "-H", HTTPHeader.acceptEncodingArgument,
-            "-w", curlTrailer("%{http_code}"),
-            site.url + "?beacon=" + UUID().uuidString
-        ], timeout: internetWait + Configuration.reliability.probeCompletionAllowance)
-        let seconds = Date().timeIntervalSince(t0)
+        let reply = fetchDirectly(request, family: family, timeout: internetWait)
+        return judge(reply, from: site, seconds: Date().timeIntervalSince(t0))
+    }
+
+    /// No cookies and no local cache. The nonce and the no-cache header also avoid cached copies
+    /// on the way.
+    static func websiteRequest(_ site: InternetSite) -> HTTPRequest? {
+        HTTPRequest(site.url + "?beacon=" + UUID().uuidString, headers: [
+            "User-Agent: " + Configuration.httpFetch.userAgent, "Accept: */*",
+            HTTPHeader.cacheControlArgument, HTTPHeader.acceptEncodingArgument
+        ])
+    }
+
+    /// What one reply says about access to a site.
+    static func judge(_ reply: HTTPReply, from site: InternetSite, seconds: TimeInterval) -> InternetCheck {
         func check(_ outcome: InternetCheck.Outcome) -> InternetCheck { InternetCheck(outcome: outcome, seconds: seconds) }
-        switch r.outcome {
-        case .launchFailed(let why): return check(.unmeasured(why))
-        // curl enforces --max-time itself, so being killed means this Mac stalled, not the network.
-        case .timedOut: return check(.unmeasured("curl hung"))
-        case .signaled(let sig): return check(.unmeasured("curl killed by signal \(sig)"))
-        case .outputIncomplete: return check(.unmeasured("curl output incomplete"))
-        case .exited(let code) where code != 0:
-            if isLocalCurlFailure(code: code, stderr: r.stderr) {
-                return check(.unmeasured("curl \(code) local: \(r.stderr.prefix(120))"))
-            }
-            // curl(1): 6 = could not resolve host.
-            if code == 6 { return InternetCheck(outcome: .failed("curl 6 unresolved"), seconds: seconds, unresolved: true) }
-            return check(.failed("curl \(code)"))
-        case .exited: break
+        switch reply.ending {
+        case .complete:
+            let status = reply.status ?? 0
+            return check(site.accepts(status: status, body: reply.text()) ? .ok : .failed("HTTP \(status) unexpected body"))
+        case .tooLarge: return check(.failed("reply too large"))
+        case .failed(let why): return check(.failed(why))
+        case .unresolved(let why): return InternetCheck(outcome: .failed(why), seconds: seconds, unresolved: true)
+        case .unmeasured(let why): return check(.unmeasured(why))
+        case .proxied: return check(.unmeasured("went through a proxy"))
         }
-        let reply = splitCurlOutput(r.stdoutData, bodyLimit: 65536)
-        guard let status = Int(reply.trailer.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            return check(.failed("no status"))
-        }
-        guard site.accepts(status: status, body: reply.body) else {
-            return check(.failed("HTTP \(status) unexpected body"))
-        }
-        return check(.ok)
+    }
+
+    /// A reply that did not come through a proxy, within one deadline. Network.framework can only
+    /// be asked to prefer a direct connection. So when this Mac has a proxy, or the system used one
+    /// anyway, curl makes the request in the time that is left. It does not read the proxies in
+    /// System Settings.
+    static func fetchDirectly(_ request: HTTPRequest, family: IPVersion?, timeout: TimeInterval,
+                              fetch: (HTTPRequest, IPVersion?, TimeInterval) -> HTTPReply = { HTTPFetch().run($0, family: $1, timeout: $2) },
+                              curl: (HTTPRequest, IPVersion?, TimeInterval) -> HTTPReply = Latency.curlFetch) -> HTTPReply {
+        let start = BandwidthClock.now()
+        let reply = fetch(request, family, timeout)
+        guard reply.ending == .proxied else { return reply }
+        return curl(request, family, max(1, timeout - (BandwidthClock.now() - start)))
     }
 
     static let noIPv6RouteReason = "no IPv6 route"
@@ -385,6 +388,48 @@ enum Latency {
         return failure != ENETUNREACH && failure != EHOSTUNREACH
     }
 
+    // MARK: - curl
+
+    /// Starts a process, so it is only for what the in-process fetch cannot do.
+    static func curlFetch(_ request: HTTPRequest, family: IPVersion?, timeout: TimeInterval) -> HTTPReply {
+        curlReply(from: runProcess("/usr/bin/curl",
+            curlArguments(request.url, headers: request.headers, family: family, timeout: timeout, report: "%{http_code}"),
+            timeout: timeout + Configuration.reliability.probeCompletionAllowance))
+    }
+
+    /// -q disables user curlrc overrides, and --noproxy also skips proxies from the environment.
+    /// TLS verification stays on. No redirects, cookies or local cache.
+    static func curlArguments(_ url: String, headers: [String], family: IPVersion?, timeout: TimeInterval,
+                              report: String) -> [String] {
+        var arguments = ["-q"]
+        if let family { arguments.append(family.curlFlag) }
+        arguments += ["--noproxy", "*", "-sS", "--proto", url.hasPrefix(URLPart.httpsScheme) ? "=https" : "=http"]
+        arguments += ["--max-time", String(Int(timeout.rounded(.up))), "--max-redirs", "0"]
+        arguments += ["--max-filesize", String(Configuration.httpFetch.maxBodyBytes)]
+        for header in headers { arguments += ["-H", header] }
+        return arguments + ["-w", curlTrailer(report), url]
+    }
+
+    static func curlReply(from r: ProcResult) -> HTTPReply {
+        let (body, trailer) = splitCurlOutput(r.stdoutData)
+        let ending: HTTPReply.Ending
+        switch r.outcome {
+        case .launchFailed(let why): ending = .unmeasured(why)
+        // curl enforces --max-time itself, so being killed means this Mac stalled, not the network.
+        case .timedOut: ending = .unmeasured("curl hung")
+        case .signaled(let sig): ending = .unmeasured("curl killed by signal \(sig)")
+        case .outputIncomplete: ending = .unmeasured("curl output incomplete")
+        case .exited(0): ending = .complete
+        case .exited(let code) where isLocalCurlFailure(code: code, stderr: r.stderr):
+            ending = .unmeasured("curl \(code) local: \(r.stderr.prefix(120))")
+        // curl(1): 6 = could not resolve host, 63 = more than --max-filesize.
+        case .exited(6): ending = .unresolved("curl 6 unresolved")
+        case .exited(63): ending = .tooLarge
+        case .exited(let code): ending = .failed("curl \(code)")
+        }
+        return HTTPReply(ending: ending, status: Int(trailer.trimmingCharacters(in: .whitespacesAndNewlines)), body: body)
+    }
+
     /// curl failures caused by this Mac rather than the network: it could not start up, write the
     /// body, allocate memory, or read its CA store. Exit 56 also covers network receive errors,
     /// so the message decides. (Crashes arrive as `.signaled`, handled separately.)
@@ -402,15 +447,18 @@ enum Latency {
     static func curlTrailer(_ format: String) -> String { "\n" + format }
 
     /// Splits curl's output into the response body and the `-w` line added by `curlTrailer`.
+    private static func splitCurlOutput(_ output: Data) -> (body: Data, trailer: String) {
+        guard let newline = output.lastIndex(of: 0x0a) else {
+            return (Data(), String(decoding: output, as: UTF8.self))
+        }
+        return (output[..<newline], String(decoding: output[output.index(after: newline)...], as: UTF8.self))
+    }
+
     /// As with the body files this replaces, at most `bodyLimit` bytes are examined and a
     /// body that is not valid UTF-8 reads as empty.
     static func splitCurlOutput(_ output: Data, bodyLimit: Int) -> (body: String, trailer: String) {
-        guard let newline = output.lastIndex(of: 0x0a) else {
-            return ("", String(decoding: output, as: UTF8.self))
-        }
-        let body = output[output.startIndex..<newline].prefix(bodyLimit)
-        return (String(data: body, encoding: .utf8) ?? "",
-                String(decoding: output[output.index(after: newline)...], as: UTF8.self))
+        let (body, trailer) = splitCurlOutput(output)
+        return (String(data: body.prefix(bodyLimit), encoding: .utf8) ?? "", trailer)
     }
 
     // MARK: - ICMP
@@ -513,26 +561,23 @@ enum Latency {
     /// A login wall intercepts this; the open internet returns a tiny Success page.
     private static let captiveURL = "http://captive.apple.com/hotspot-detect.html"
 
-    /// The body is held in memory, and this is plain HTTP that any network can answer.
-    private static let captiveBodyLimit = 65536
+    /// The name of macOS's own login page check, so a login wall answers it as it answers macOS.
+    static var captiveRequest: HTTPRequest? {
+        HTTPRequest(captiveURL, headers: ["User-Agent: CaptiveNetworkSupport/1.0 wispr", "Accept: */*"])
+    }
 
     /// Redirects are not followed: a 302 to the hotel login page is the wall itself.
     static func detectPortal() -> Captive {
-        let r = runProcess("/usr/bin/curl", [
-            "-sS",
-            "--max-time", String(Int(captiveWait)),
-            "--max-redirs", "0", "--max-filesize", String(captiveBodyLimit),
-            "-A", "CaptiveNetworkSupport/1.0 wispr",
-            "-w", curlTrailer("%{http_code}"),
-            captiveURL
-        ], timeout: captiveWait + Configuration.reliability.probeCompletionAllowance)
-        guard r.launched else { return .unknown }
-        let reply = splitCurlOutput(r.stdoutData, bodyLimit: 2048)
-        let status = Int(reply.trailer.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-        // curl stops at the size limit (exit 63). Apple's page is 69 bytes, so a 200 that large
-        // is a login page, whether or not any of it arrived.
-        if r.outcome == .exited(63), status == 200 { return .portal }
-        return classifyPortal(status: status, body: reply.body)
+        guard let request = captiveRequest else { return .unknown }
+        return judgePortal(fetchDirectly(request, family: nil, timeout: captiveWait))
+    }
+
+    /// The ending does not matter here: part of a login page is still a login page.
+    static func judgePortal(_ reply: HTTPReply) -> Captive {
+        // Apple's page is 69 bytes, so a 200 over the size limit is a login page, whether or not
+        // any of it arrived.
+        if reply.ending == .tooLarge, reply.status == 200 { return .portal }
+        return classifyPortal(status: reply.status ?? 0, body: reply.text(limit: 2048))
     }
 
     /// 200 + Success page = internet. 200 with any other body, 511, or a redirect = login wall.
@@ -574,17 +619,16 @@ enum Latency {
         return nil
     }
 
-    /// While using IPv6 WAN probes, never wait for an IPv4 trace endpoint first.
+    /// While using IPv6 WAN probes, never wait for an IPv4 trace endpoint first. This rare case
+    /// keeps curl, which is known to check the certificate of a bare IPv6 address.
     static func httpProbe(family: IPVersion) -> Double? {
         guard family == .ipv6 else { return httpProbe() }
         for host in trace6Hosts {
-            let r = runProcess("/usr/bin/curl", [
-                "-q", "--ipv6", "--noproxy", "*", "-sS", "--proto", "=https",
-                "--max-time", String(Int(httpWait)), "--max-redirs", "0", "--max-filesize", "65536",
-                "-H", HTTPHeader.cacheControlArgument, "-H", HTTPHeader.acceptEncodingArgument,
-                "-w", curlTrailer("%{http_code} %{time_starttransfer}"),
-                "https://[\(host)]\(tracePath)?n=\(UUID().uuidString)"
-            ], timeout: httpWait + Configuration.reliability.probeCompletionAllowance)
+            let r = runProcess("/usr/bin/curl", curlArguments(
+                "https://[\(host)]\(tracePath)?n=\(UUID().uuidString)",
+                headers: [HTTPHeader.cacheControlArgument, HTTPHeader.acceptEncodingArgument],
+                family: .ipv6, timeout: httpWait, report: "%{http_code} %{time_starttransfer}"
+            ), timeout: httpWait + Configuration.reliability.probeCompletionAllowance)
             let reply = splitCurlOutput(r.stdoutData, bodyLimit: 65536)
             let fields = reply.trailer.split(separator: " ")
             if r.succeeded, fields.count == 2, let status = Int(fields[0]), (200..<300).contains(status),

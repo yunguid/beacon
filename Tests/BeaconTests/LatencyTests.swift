@@ -62,6 +62,79 @@ import Testing
         #expect(!Latency.isLocalCurlFailure(code: 28, stderr: "curl: (28) Operation timed out"))
     }
 
+    static let googlePage = "Google is built by a large team of engineers.\n"
+
+    @Test func onlyAWholeReplyWithTheRightPageProvesAccess() {
+        func check(_ ending: HTTPReply.Ending, _ status: Int?, _ body: String) -> Latency.InternetCheck {
+            Latency.judge(HTTPReply(ending: ending, status: status, body: Data(body.utf8)), from: .google, seconds: 0.5)
+        }
+        #expect(check(.complete, 200, Self.googlePage).summary == "ok(0.50s)")
+        #expect(check(.complete, 200, "<html>Sign in</html>").summary == "FAIL(HTTP 200 unexpected body,0.50s)")
+        #expect(check(.complete, 302, Self.googlePage).summary == "FAIL(HTTP 302 unexpected body,0.50s)")
+        #expect(check(.tooLarge, 200, Self.googlePage).summary == "FAIL(reply too large,0.50s)")
+        #expect(check(.failed("reply cut short"), 200, Self.googlePage).summary == "FAIL(reply cut short,0.50s)")
+        #expect(check(.unmeasured("this Mac stalled"), nil, "").summary == "unmeasured(this Mac stalled)")
+        #expect(check(.proxied, nil, "").summary == "unmeasured(went through a proxy)")
+        let unresolved = check(.unresolved("unresolved DNS -65554"), nil, "")
+        #expect(unresolved.summary == "FAIL(unresolved DNS -65554,0.50s)" && unresolved.unresolved)
+        #expect(!check(.failed("timed out"), nil, "").unresolved)
+    }
+
+    /// Network.framework only prefers to go without a proxy. curl always does.
+    @Test func aProxiedFetchIsRepeatedWithCurlInTheTimeThatIsLeft() throws {
+        let request = try #require(Latency.websiteRequest(.google))
+        var asked: [(url: String, family: IPVersion?, timeout: TimeInterval)] = []
+        func fetch(_ ending: HTTPReply.Ending, taking seconds: TimeInterval = 0, timeout: TimeInterval = 8) -> HTTPReply {
+            Latency.fetchDirectly(request, family: .ipv6, timeout: timeout,
+                fetch: { _, _, _ in Thread.sleep(forTimeInterval: seconds); return HTTPReply(ending: ending, status: 200) },
+                curl: { asked.append(($0.url, $1, $2)); return HTTPReply(ending: .complete, status: 204) })
+        }
+        for ending in [HTTPReply.Ending.complete, .tooLarge, .failed("timed out"), .unresolved("no name"), .unmeasured("stalled")] {
+            #expect(fetch(ending).ending == ending && fetch(ending).status == 200)
+        }
+        #expect(asked.isEmpty)
+        #expect(fetch(.proxied, taking: 0.2).status == 204)
+        let repeated = try #require(asked.first)
+        #expect(asked.count == 1 && repeated.url == request.url && repeated.family == .ipv6)
+        #expect(repeated.timeout > 1 && repeated.timeout <= 7.8)
+        // For curl a limit of zero seconds would mean no limit.
+        _ = fetch(.proxied, taking: 0.02, timeout: 0.01)
+        #expect(asked.last?.timeout == 1)
+    }
+
+    @Test func curlArgumentsKeepEveryRule() {
+        #expect(Latency.curlArguments("https://example.com/a", headers: ["Accept: */*"], family: .ipv4, timeout: 7.2, report: "%{http_code}")
+            == ["-q", "--ipv4", "--noproxy", "*", "-sS", "--proto", "=https", "--max-time", "8", "--max-redirs", "0",
+                "--max-filesize", "65536", "-H", "Accept: */*", "-w", "\n%{http_code}", "https://example.com/a"])
+        let portal = Latency.curlArguments("http://example.com/", headers: [], family: nil, timeout: 4, report: "x")
+        #expect(portal.starts(with: ["-q", "--noproxy", "*", "-sS", "--proto", "=http", "--max-time", "4"]))
+    }
+
+    @Test func curlOutcomesKeepTheirMeaning() {
+        func reply(_ outcome: ProcResult.Outcome, _ output: String = "\n000", stderr: String = "") -> HTTPReply {
+            Latency.curlReply(from: ProcResult(outcome: outcome, stdout: "", stderr: stderr, stdoutData: Data(output.utf8)))
+        }
+        let good = reply(.exited(0), "two\nlines\n\n200")
+        #expect(good.ending == .complete && good.status == 200 && good.text() == "two\nlines\n")
+        #expect(reply(.exited(6)).ending == .unresolved("curl 6 unresolved"))
+        #expect(reply(.exited(28)).ending == .failed("curl 28"))
+        #expect(reply(.exited(60)).ending == .failed("curl 60"))
+        #expect(reply(.exited(63), "part\n200").ending == .tooLarge)
+        #expect(reply(.exited(23)).ending == .unmeasured("curl 23 local: "))
+        #expect(reply(.launchFailed("no curl"), "").ending == .unmeasured("no curl"))
+        #expect(reply(.timedOut, "").ending == .unmeasured("curl hung"))
+        #expect(reply(.signaled(9), "").ending == .unmeasured("curl killed by signal 9"))
+        #expect(reply(.outputIncomplete, "").ending == .unmeasured("curl output incomplete"))
+        // A login page that never ends keeps its status and the part that arrived.
+        let cut = reply(.exited(28), "<html>\n200")
+        #expect(cut.status == 200 && cut.text() == "<html>")
+    }
+
+    @Test func withoutAnIPv6RouteNothingIsFetched() {
+        let check = Latency.checkInternet(.google, family: .ipv6, hasIPv6Route: { false })
+        #expect(check.summary == "FAIL(no IPv6 route,0.00s)" && !check.unresolved)
+    }
+
     @Test func websitesAreCheckedEveryCycleOnlyWhenSomethingLooksOff() {
         let good = Latency.decide(echoes: [.init(ms: 9, hops: 9)], gatewayMs: nil, portal: .internet,
                                   internetChecks: [:], httpFallback: { nil })
@@ -118,6 +191,31 @@ import Testing
 
     @Test func emptyOkIsUnknown() {
         #expect(Latency.classifyPortal(status: 200, body: "") == .unknown)
+    }
+
+    /// A login wall may send half a page, never end, or never stop. It is a login wall all the same.
+    @Test func aReplyIsJudgedHoweverItEnded() {
+        func judge(_ ending: HTTPReply.Ending, _ status: Int?, _ body: String = "") -> Latency.Captive {
+            Latency.judgePortal(HTTPReply(ending: ending, status: status, body: Data(body.utf8)))
+        }
+        let success = "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
+        #expect(judge(.complete, 200, success) == .internet)
+        #expect(judge(.failed("timed out"), 200, success) == .internet)
+        #expect(judge(.failed("timed out"), 200, "<html>Welcome") == .portal)
+        #expect(judge(.failed("reply cut short"), 302) == .portal)
+        #expect(judge(.tooLarge, 200) == .portal)
+        #expect(judge(.tooLarge, 200, String(repeating: "x", count: 65_536)) == .portal)
+        #expect(judge(.tooLarge, 404) == .unknown)
+        #expect(judge(.failed("timed out"), 200) == .unknown)
+        for ending in [HTTPReply.Ending.failed("timed out"), .unresolved("no name"), .unmeasured("stalled"), .proxied] {
+            #expect(judge(ending, nil) == .unknown)
+        }
+    }
+
+    /// Only the start of a page is examined, so a long page cannot hide what it is.
+    @Test func aLongPageIsJudgedByItsStart() {
+        let page = Data(("<html>" + String(repeating: "x", count: 3000)).utf8) + Data([0xff])
+        #expect(Latency.judgePortal(HTTPReply(ending: .complete, status: 200, body: page)) == .portal)
     }
 }
 
