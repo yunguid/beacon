@@ -32,10 +32,20 @@ final class StatsLog {
     /// Accepts one serialized JSON object without a newline. File work is synchronous; callers
     /// should use a background queue. The lock serializes appends and trimming on this instance.
     func append(_ line: String, to url: URL) throws {
-        guard !line.contains("\n"), !line.contains("\r") else { throw LogError.invalidEntry }
-        guard UInt64(line.utf8.count) < limit else { throw LogError.entryTooLarge }
-        var entry = Data(line.utf8)
-        entry.append(0x0a)
+        try append([line], to: url)
+    }
+
+    /// Several entries in one write. They are stored together or not at all. Returns true if the
+    /// log was compacted, which can drop its oldest entries.
+    @discardableResult
+    func append(_ lines: [String], to url: URL) throws -> Bool {
+        var entry = Data()
+        for line in lines {
+            guard !line.contains("\n"), !line.contains("\r") else { throw LogError.invalidEntry }
+            entry.append(contentsOf: line.utf8)
+            entry.append(0x0a)
+        }
+        guard UInt64(entry.count) <= limit else { throw LogError.entryTooLarge }
 
         lock.lock(); defer { lock.unlock() }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -63,6 +73,7 @@ final class StatsLog {
                 throw error
             }
         }
+        return overLimit || incompleteTail
     }
 
     /// Enforce the cap for an existing log at launch, without creating a missing log.
@@ -174,8 +185,102 @@ final class StatsLog {
             }
         }
     }
+}
 
-    private func posixError(_ code: Int32 = errno) -> NSError {
-        NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+/// The complete lines of a log at one moment. Appends only add bytes behind `size`, and compaction
+/// puts a new file in place of this one, so reading needs no lock and never holds up a write.
+final class StatsLogReader {
+    let size: Int
+    private let descriptor: Int32
+
+    /// nil when there is no log yet.
+    init?(url: URL) throws {
+        descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil }
+            throw posixError()
+        }
+        size = Int(lseek(descriptor, 0, SEEK_END))
     }
+
+    deinit { Darwin.close(descriptor) }
+
+    /// Reads the lines that start at or behind `offset`. A line that does not fit into one chunk
+    /// is skipped, and so is a last line without its line feed: its write was interrupted.
+    func forEachLine(from offset: Int = 0, chunkSize: Int = 64 * 1024,
+                     _ body: (UnsafeRawBufferPointer) throws -> Void) throws {
+        try scan(from: offset, chunkSize: chunkSize) { line, _ in
+            try body(line)
+            return true
+        }
+    }
+
+    /// Finds an offset to read from without reading the whole log. `isPast` answers whether a line
+    /// and all lines above it are of no interest, or nil for a line it cannot read. The result is
+    /// often a few lines too early and never too late.
+    func offset(chunkSize: Int = 4096, skipping isPast: (UnsafeRawBufferPointer) -> Bool?) throws -> Int {
+        var low = 0
+        var high = size
+        while high - low > chunkSize {
+            let middle = low + (high - low) / 2
+            var past: Bool?
+            var lineEnd = middle
+            try scan(from: middle, chunkSize: chunkSize) { line, end in
+                past = isPast(line)
+                lineEnd = end
+                return past == nil && end < high
+            }
+            if past == true { low = lineEnd } else { high = middle }
+        }
+        return low
+    }
+
+    /// `body` gets a line and the offset behind it, and returns false to stop.
+    private func scan(from offset: Int, chunkSize: Int,
+                      _ body: (UnsafeRawBufferPointer, Int) throws -> Bool) throws {
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 1)
+        defer { buffer.deallocate() }
+        guard let base = buffer.baseAddress else { return }
+        // Start one byte early. If that byte ends a line, the line at `offset` is a whole one.
+        var position = max(0, offset - 1)
+        var skipping = offset > 0
+        var filled = 0
+        while true {
+            let count = try read(into: base + filled, upTo: chunkSize - filled, at: position + filled)
+            guard count > 0 else { return }
+            filled += count
+            var start = 0
+            while let newline = memchr(base + start, 0x0a, filled - start) {
+                let end = UnsafeRawPointer(newline) - UnsafeRawPointer(base)
+                if skipping {
+                    skipping = false
+                } else {
+                    let line = UnsafeRawBufferPointer(start: base + start, count: end - start)
+                    guard try body(line, position + end + 1) else { return }
+                }
+                start = end + 1
+            }
+            if start == 0, filled == chunkSize {
+                skipping = true
+                start = filled
+            }
+            memmove(base, base + start, filled - start)
+            position += start
+            filled -= start
+        }
+    }
+
+    private func read(into buffer: UnsafeMutableRawPointer, upTo limit: Int, at offset: Int) throws -> Int {
+        let wanted = min(limit, size - offset)
+        guard wanted > 0 else { return 0 }
+        while true {
+            let count = pread(descriptor, buffer, wanted, off_t(offset))
+            if count >= 0 { return count }
+            guard errno == EINTR else { throw posixError() }
+        }
+    }
+}
+
+private func posixError(_ code: Int32 = errno) -> NSError {
+    NSError(domain: NSPOSIXErrorDomain, code: Int(code))
 }
