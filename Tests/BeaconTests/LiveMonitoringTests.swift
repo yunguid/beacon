@@ -9,9 +9,10 @@ import Testing
         let target = LocalRouter(interface: "en0", address: "192.0.2.1")
         let transport = LiveProbes.Transport(ping: { _, _ in .reply(.init(ms: 20, hops: 12)) },
             website: { _, _ in .init(outcome: .ok, seconds: 0) }, portal: { .internet }, fallback: { _ in 30 },
-            local: { router, epoch in
+            local: { router, epoch, interval in
                 #expect(router == target)
                 #expect(epoch == 7)
+                #expect(interval == Configuration.monitoring.probeInterval)
                 _ = gate.wait(timeout: .now() + 5)
                 return .init(method: .dns, outcome: .reply(.init(ms: 4, hops: nil)))
             })
@@ -160,11 +161,10 @@ import Testing
         #expect(history.count(now: 323) == 0)
     }
 
-    @Test func slowLanesAreBoundedAndFastRetriesRespectThreeSeconds() {
+    @Test func slowLanesAreBoundedAndAShorterIntervalTakesEffectAtOnce() {
         var lane = ProbeLane()
         let initialStart = lane.start(at: 0, interval: 15)
         #expect(initialStart)
-        lane.expedite()
         let inFlightBlocked = !lane.start(at: 3, interval: 3)
         #expect(inFlightBlocked)
         lane.finish()
@@ -302,7 +302,7 @@ import Testing
             website: { site, family in
                 fetched.mutate { $0.append("\(family.rawValue) \(site.rawValue)") }
                 return Self.ok
-            }, portal: { .internet }, fallback: { _ in 30 }, local: { _, _ in nil })
+            }, portal: { .internet }, fallback: { _ in 30 }, local: { _, _, _ in nil })
         let probes = LiveProbes(transport: transport)
         var rounds = 0
         probes.receive = { _, event in if case .websites = event { rounds += 1 } }

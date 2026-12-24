@@ -1,5 +1,34 @@
 import Foundation
 
+/// Ages of probe results for the health model, which is tuned for one probe every three seconds.
+/// Probing less often on purpose says nothing about the network, so that extra waiting does not
+/// age a result: a score rests on about the same number of probes at every interval. Without
+/// this, one lost ping at ten seconds would weigh as much as three at three seconds.
+enum ProbeAge {
+    struct Result {
+        var at: TimeInterval
+        /// The probe interval in force when the result was recorded.
+        var interval: TimeInterval
+        /// A failure keeps its real age, so an old outage leaves the score as fast as always.
+        var failed: Bool
+    }
+
+    /// `results` are ordered by time. A gap counts in full beyond its planned interval, which
+    /// covers pauses and requests that hang.
+    static func ages(of results: [Result], now: TimeInterval, interval: TimeInterval,
+                     usual: TimeInterval = Configuration.monitoring.probeInterval) -> [TimeInterval] {
+        var ages = [TimeInterval](repeating: 0, count: results.count)
+        var skipped: TimeInterval = 0, next = (at: now, interval: interval)
+        for (index, result) in results.enumerated().reversed() {
+            let planned = max(result.interval, next.interval)
+            skipped += max(0, min(next.at - result.at, planned) - usual)
+            ages[index] = now - result.at - (result.failed ? 0 : skipped)
+            next = (result.at, result.interval)
+        }
+        return ages
+    }
+}
+
 /// Partial rounds are replaced as replies arrive, never counted as extra probe cycles.
 /// Website evidence has its own history so a single failed check cannot become two failures
 /// merely because more ping replies arrived.
@@ -8,16 +37,28 @@ struct LiveHealthTracker {
     let monitoring: MonitoringConfig
     init(config: HealthConfig = Configuration.health, monitoring: MonitoringConfig = Configuration.monitoring) {
         self.config = config; self.monitoring = monitoring
+        probeInterval = monitoring.probeInterval
+    }
+    /// Set this to the probe interval of the current activity level. A reset keeps it.
+    var probeInterval: TimeInterval
+    private struct Round {
+        var sample: HealthSample
+        var interval: TimeInterval
     }
     private(set) var wanFamily = IPVersion.ipv4
-    private var rounds: [TimeInterval: HealthSample] = [:]
-    private var fallbackSamples: [HealthSample] = []
+    /// Ordered by start time.
+    private var rounds: [Round] = []
+    private var fallbackSamples: [Round] = []
     private var web: [(at: TimeInterval, reachable: Bool)] = []
     private var ipChecks: [(at: TimeInterval, ipv4: InternetStatus, ipv6: InternetStatus, dns: Bool)] = []
     private var portalAt: TimeInterval?
     private var settleUntil: TimeInterval?
 
-    mutating func reset() { self = Self(config: config, monitoring: monitoring) }
+    mutating func reset() {
+        let interval = probeInterval
+        self = Self(config: config, monitoring: monitoring)
+        probeInterval = interval
+    }
     /// Website evidence survives a transport switch; RTT, jitter and loss must not cross families.
     mutating func selectWANFamily(_ family: IPVersion) {
         guard family != wanFamily else { return }
@@ -30,10 +71,32 @@ struct LiveHealthTracker {
             guard success || now >= until else { return false }
             settleUntil = nil
         }
-        rounds = rounds.filter { now - $0.key <= config.window }
-        fallbackSamples.removeAll { now - $0.at > config.window }
+        rounds = zip(rounds, ages(of: rounds, now: now)).filter { $1 <= config.window }.map(\.0)
+        fallbackSamples = zip(fallbackSamples, ages(of: fallbackSamples, now: now)).filter { $1 <= config.window }.map(\.0)
         web.removeAll { now - $0.at > config.window }
         return true
+    }
+
+    /// A target that has not answered in any of these rounds may block pings, so its silence is
+    /// not a failed round.
+    private func ages(of rounds: [Round], now: TimeInterval) -> [TimeInterval] {
+        func answered(_ verdict: Latency.EchoVerdict) -> Bool { if case .wan = verdict { return true }; return false }
+        let slots = rounds.first?.sample.targets.indices ?? 0..<0
+        let working = slots.filter { slot in rounds.contains { answered($0.sample.targets[slot]) } }
+        return ProbeAge.ages(of: rounds.map { round in
+            let failed = slots.isEmpty ? round.sample.ms == nil : working.contains { round.sample.targets[$0] == .noReply }
+            return .init(at: round.sample.at, interval: round.interval, failed: failed)
+        }, now: now, interval: probeInterval, usual: monitoring.probeInterval)
+    }
+
+    /// The samples within the health window, dated so that the model sees these ages.
+    private func modelSamples(_ rounds: [Round], now: TimeInterval) -> [HealthSample] {
+        zip(rounds, ages(of: rounds, now: now)).compactMap { round, age in
+            guard age <= config.window else { return nil }
+            var sample = round.sample
+            sample.at = now - age
+            return sample
+        }
     }
 
     @discardableResult
@@ -43,18 +106,26 @@ struct LiveHealthTracker {
         let success: Bool
         if case .wan = verdict { success = true } else { success = false }
         guard accept(success: success, at: now) else { return false }
-        var sample = rounds[started] ?? HealthSample(at: started, ms: nil, source: nil,
-            targets: Array(repeating: .unmeasured, count: Latency.icmpTargets(for: wanFamily).count), internet: .unknown)
-        sample.targets[slot] = verdict
-        let replies = sample.targets.compactMap { v -> Double? in if case .wan(let ms) = v { return ms }; return nil }
-        sample.ms = replies.min(); sample.source = sample.ms == nil ? nil : .icmp
-        rounds[started] = sample
+        // Replies arrive out of order: a timeout ends an older round than the newest one.
+        var index = rounds.endIndex
+        while index > 0, rounds[index - 1].sample.at > started { index -= 1 }
+        if index == 0 || rounds[index - 1].sample.at != started {
+            let targets = Array(repeating: Latency.EchoVerdict.unmeasured, count: Latency.icmpTargets(for: wanFamily).count)
+            rounds.insert(Round(sample: HealthSample(at: started, ms: nil, source: nil, targets: targets, internet: .unknown),
+                                interval: probeInterval), at: index)
+            index += 1
+        }
+        rounds[index - 1].sample.targets[slot] = verdict
+        let replies = rounds[index - 1].sample.targets.compactMap { v -> Double? in if case .wan(let ms) = v { return ms }; return nil }
+        rounds[index - 1].sample.ms = replies.min()
+        rounds[index - 1].sample.source = replies.isEmpty ? nil : .icmp
         return true
     }
 
     mutating func recordFallback(_ ms: Double?, at now: TimeInterval = HealthTracker.now()) {
         guard accept(success: ms != nil, at: now) else { return }
-        fallbackSamples.append(HealthSample(at: now, ms: ms, source: .http, targets: [], internet: .unknown))
+        fallbackSamples.append(Round(sample: HealthSample(at: now, ms: ms, source: .http, targets: [], internet: .unknown),
+                                     interval: probeInterval))
     }
 
     mutating func recordWeb(_ checks: [String: Bool], at now: TimeInterval = HealthTracker.now()) {
@@ -81,25 +152,25 @@ struct LiveHealthTracker {
     }
 
     func transportReport(now: TimeInterval = HealthTracker.now()) -> HealthReport? {
-        let samples = rounds.values.filter { now - $0.at <= config.window }.sorted { $0.at < $1.at }
-        let http = fallbackSamples.filter { now - $0.at <= config.window }
-        let lastWAN = samples.last(where: { $0.ms != nil })?.at
-        let lastHTTPS = http.last(where: { $0.ms != nil })?.at
+        let lastWAN = rounds.last(where: { $0.sample.ms != nil })?.sample.at
+        let lastHTTPS = fallbackSamples.last(where: { $0.sample.ms != nil })?.sample.at
         // ICMP filtering must not look like loss when independent HTTPS probes work,
         // including when a previously pingable network starts filtering ICMP.
         let useHTTPS = lastWAN == nil || (lastHTTPS.map { $0 > lastWAN! } == true && now - lastWAN! > monitoring.wanFreshFor)
-        return Health.evaluate(useHTTPS && !http.isEmpty ? http : samples, now: now, config: config)
+        let http = useHTTPS ? modelSamples(fallbackSamples, now: now) : []
+        return Health.evaluate(http.isEmpty ? modelSamples(rounds, now: now) : http, now: now, config: config)
     }
 
     func report(now: TimeInterval = HealthTracker.now()) -> HealthReport? {
         var result = transportReport(now: now)
-        let samples = Array(rounds.values)
-        let http = fallbackSamples
+        let samples = rounds.map(\.sample)
         let checks = web.filter { now - $0.at <= monitoring.websiteFreshFor }
         if let last = checks.last, !last.reachable {
             let portal = portalAt.map { now - $0 <= monitoring.websiteFreshFor } ?? false
             let noWAN = !samples.contains { now - $0.at <= monitoring.wanFreshFor && $0.ms != nil }
-            let fallbackFailed = http.last.map { now - $0.at <= monitoring.fallbackFailureFreshFor && $0.ms == nil } ?? false
+            let fallbackFailed = fallbackSamples.last.map {
+                now - $0.sample.at <= monitoring.fallbackFailureFreshFor && $0.sample.ms == nil
+            } ?? false
             let confirmed = portal || (noWAN && fallbackFailed) || checks.dropLast().last?.reachable == false
             if confirmed {
                 if result == nil { result = HealthReport(score: 0, loss: 0, jitterMs: nil, latencyMs: nil) }
@@ -150,8 +221,8 @@ struct LiveHealthTracker {
     }
 
     func latencyReadings(now: TimeInterval = HealthTracker.now()) -> [Double] {
-        rounds.values.filter { now - $0.at <= monitoring.latencyStaleAfter }.sorted { $0.at < $1.at }
-            .compactMap(\.ms).suffix(monitoring.displayLatencyReadings).map { $0 }
+        rounds.filter { now - $0.sample.at <= monitoring.latencyStaleAfter }
+            .compactMap(\.sample.ms).suffix(monitoring.displayLatencyReadings)
     }
 }
 
@@ -162,27 +233,45 @@ struct RecentTrouble {
     init(config: MonitoringConfig = Configuration.monitoring, health: HealthConfig = Configuration.health) {
         self.config = config; self.health = health
     }
+    enum Warning: String { case latency, jitter, loss }
+    /// When each warning ends.
     private var events: [String: TimeInterval] = [:]
     private var previous: [String: Double] = [:]
+
+    /// The warnings one reply deserves, compared with the previous one from the same target.
+    static func warnings(ms: Double, previous: Double?, config: MonitoringConfig = Configuration.monitoring,
+                         health: HealthConfig = Configuration.health) -> [Warning] {
+        var warnings: [Warning] = []
+        if Health.latencyPenalty(ms, config: health) > config.recentTroublePenalty { warnings.append(.latency) }
+        if let previous, Health.jitterPenalty(abs(ms - previous), latencyMs: max(ms, previous), config: health) > config.recentTroublePenalty {
+            warnings.append(.jitter)
+        }
+        return warnings
+    }
+
+    /// `interval` is the current probe interval. A longer one also extends the warning, so that it
+    /// does not go out before the next reply can renew it.
     mutating func record(_ verdict: Latency.EchoVerdict, target: String, label: String,
-                         at now: TimeInterval = HealthTracker.now()) {
+                         at now: TimeInterval = HealthTracker.now(), interval: TimeInterval? = nil) {
+        var warnings: [Warning] = []
         switch verdict {
         case .wan(let ms):
-            if Health.latencyPenalty(ms, config: health) > config.recentTroublePenalty { events["\(label) latency"] = now }
-            if let old = previous[target], Health.jitterPenalty(abs(ms - old), latencyMs: max(ms, old), config: health) > config.recentTroublePenalty {
-                events["\(label) jitter"] = now
-            }
+            warnings = Self.warnings(ms: ms, previous: previous[target], config: config, health: health)
             previous[target] = ms
         case .noReply:
             // A destination that never answered may simply block probing.
-            if previous[target] != nil { events["\(label) loss"] = now }
+            if previous[target] != nil { warnings = [.loss] }
         case .onPath, .unmeasured: break
         }
-        events = events.filter { now - $0.value < config.recentTroubleDuration }
+        events = events.filter { now < $0.value }
+        let end = now + config.recentTroubleDuration + max(0, (interval ?? 0) - config.probeInterval)
+        for warning in warnings { events["\(label) \(warning.rawValue)"] = end }
     }
-    mutating func websitesFailed(at now: TimeInterval = HealthTracker.now()) { events["web access"] = now }
+    mutating func websitesFailed(at now: TimeInterval = HealthTracker.now()) {
+        events["web access"] = now + config.recentTroubleDuration
+    }
     func labels(now: TimeInterval = HealthTracker.now()) -> [String] {
-        events.filter { now - $0.value < config.recentTroubleDuration }.keys.sorted()
+        events.filter { now < $0.value }.keys.sorted()
     }
 }
 

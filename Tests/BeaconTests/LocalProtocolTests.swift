@@ -185,6 +185,30 @@ import Testing
         #expect(results.last?.method == .dns)
     }
 
+    @Test func slowProbingMeasuresOnEverySecondWakeEvenWhenOneComesEarly() {
+        let session = LocalProbeSession(jitter: { 0 })
+        let wakes = [0, 5, 9, 14, 19.4, 24, 29, 34, 39]
+        let measured = wakes.filter { session.poll(router, interval: 10, now: $0) { _, _ in reply() } != nil }
+        #expect(measured == [0, 9, 19.4, 29, 39])
+        // Trouble shortens the interval, and the next measurement does not wait for the old one.
+        #expect(session.poll(router, interval: 3, now: 41) { _, _ in reply() } == nil)
+        #expect(session.poll(router, interval: 3, now: 42) { _, _ in reply() } != nil)
+    }
+
+    @Test func probationSeesAsManyMeasurementsAtASlowerInterval() {
+        let session = LocalProbeSession(jitter: { 0 })
+        var results: [LocalProbeResult] = []
+        for time in stride(from: 0.0, through: 90, by: 5) {
+            if let result = session.poll(router, interval: 10, now: time, probe: { method, _ in
+                // ICMP answers its trials and two measurements, then fails again.
+                if method == .icmp { return (30...60).contains(time) ? reply() : .lost }
+                return reply()
+            }) { results.append(result) }
+        }
+        // Two failures in a row are enough to go back during probation; afterwards it takes three.
+        #expect(results.suffix(5).map(\.method) == [.icmp, .icmp, .icmp, .icmp, .dns])
+    }
+
     @Test func dnsDoesNotRecurseAndRejectsUnrelatedOrMalformedReplies() {
         let query = DNSProbe.request(id: 1234)
         #expect(query[2] & 1 == 0)
