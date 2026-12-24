@@ -30,6 +30,10 @@ struct TroubleConfig: Sendable {
     /// satellite link or one that blocks Apple's check page. They count again after the same time
     /// without them.
     var minorSignLimit: TimeInterval = 60
+    /// When slow replies end after a longer time than that, this much full speed lets the score follow.
+    var slowEndDuration: TimeInterval = 30
+    /// But only once in this time, because the delay of some networks goes up and down all day.
+    var slowEndSpacing: TimeInterval = 600
 }
 
 extension Configuration {
@@ -62,6 +66,8 @@ struct TroubleSigns {
     private var websitesFailedAt = -TimeInterval.infinity
     /// When nothing got through for the last time.
     private var interruptedAt = -TimeInterval.infinity
+    /// When replies stopped being slow after a long time.
+    private var slowEndedAt = -TimeInterval.infinity
 
     init(config: MonitoringConfig = Configuration.monitoring, limits: TroubleConfig = Configuration.trouble) {
         self.config = config; self.limits = limits
@@ -80,6 +86,10 @@ struct TroubleSigns {
         if !RecentTrouble.warnings(ms: ms, previous: replies[target]?.ms, wait: config.probeInterval, config: config).isEmpty {
             slow.add(at: now, limit: limits.minorSignLimit)
         }
+        func isSlow(_ ms: Double) -> Bool { Health.latencyPenalty(ms) > config.recentTroublePenalty }
+        // A short slow phase ends while its own sign still holds.
+        if let before = replies[target], isSlow(before.ms), !isSlow(ms), !slowIsTrouble(at: now),
+           now - slowEndedAt >= limits.slowEndSpacing { slowEndedAt = now }
         replies[target] = (ms, now)
     }
 
@@ -116,11 +126,16 @@ struct TroubleSigns {
             || failures.values.filter { now - $0 < duration }.count >= limits.linkFailureTargets
     }
 
-    /// The score should recover from an interruption as fast as at full speed. A lost ping leaves it
-    /// after as many further probes at any pace, and at a slow one they would take three times as long.
+    private func slowIsTrouble(at now: TimeInterval) -> Bool {
+        slow.holds(at: now, for: config.troubleProbeDuration, limit: limits.minorSignLimit)
+    }
+
+    /// The score should recover from an interruption or a slow phase as fast as at full speed. An old
+    /// result leaves it after as many further probes at any pace, and at a slow one they would take
+    /// three times as long.
     func present(at now: TimeInterval) -> Bool {
-        now < calibrationEnds || webAccessInDoubt(at: now) || now - interruptedAt < Configuration.health.window
-            || slow.holds(at: now, for: config.troubleProbeDuration, limit: limits.minorSignLimit)
+        now < calibrationEnds || webAccessInDoubt(at: now) || slowIsTrouble(at: now)
+            || now - interruptedAt < Configuration.health.window || now - slowEndedAt < limits.slowEndDuration
     }
 }
 

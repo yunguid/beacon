@@ -388,6 +388,27 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(recovery(onBattery: true) <= before + 12)
     }
 
+    /// Slow replies ask for full speed for a minute. Their end must ask for it again, or the slow
+    /// replies would stay in the score for three times as long.
+    @Test func theScoreRecoversFromALongSlowPhaseAsFastOnBatteryAsOnPower() {
+        func recovery(onBattery: Bool) -> TimeInterval {
+            stride(from: 600.0, to: 621, by: 3.5).map { end in
+                let simulation = ProbeSimulation(onBattery: onBattery) { now in
+                    var network = Network()
+                    if (300..<end).contains(now) { network.pingMs = 700 }
+                    return network
+                }
+                var lastBad = end
+                simulation.observe = { if $0.now > end, let score = $0.health.report(now: $0.now)?.score, score < 90 { lastBad = $0.now } }
+                simulation.run(until: end + 200)
+                return lastBad - end
+            }.max()!
+        }
+        let power = recovery(onBattery: false)
+        #expect((10...25).contains(power))
+        #expect(recovery(onBattery: true) <= power + 12)
+    }
+
     // MARK: - Health at a slower rhythm
 
     /// One lost ping of one target, then a healthy network again.
@@ -754,6 +775,20 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         signs.answered("a", ms: 20, at: 0)
         signs.answered("a", ms: 600, at: 3)
         #expect(signs.present(at: 4) && !signs.webAccessInDoubt(at: 4))
+    }
+
+    @Test func theEndOfALongSlowPhaseCountsOnceInTenMinutes() {
+        var signs = TroubleSigns()
+        /// Slow replies for this long and then a normal one. True if that asks for full speed 20 s later.
+        func ends(from start: TimeInterval, lasting length: TimeInterval) -> Bool {
+            for at in stride(from: start, to: start + length, by: 10) { signs.answered("a", ms: 700, at: at) }
+            signs.answered("a", ms: 20, at: start + length)
+            return signs.present(at: start + length + 20) && !signs.present(at: start + length + 31)
+        }
+        #expect(!ends(from: 0, lasting: 20))
+        #expect(ends(from: 100, lasting: 200))
+        #expect(!ends(from: 400, lasting: 200))
+        #expect(ends(from: 700, lasting: 200))
     }
 
     @Test func unmeasuredWebsitesNeitherStartNorEndTrouble() {
