@@ -22,7 +22,7 @@ While the app runs and has measurements, it adds one line a minute. A change of 
 | Field | Description |
 | --- | --- |
 | `ts` | Time in UTC (ISO 8601) |
-| `event`, `secs` | `sample`, and the length of the window in seconds, which need not be exactly 60 |
+| `event`, `secs` | `sample`, and the length of the window in seconds, which need not be exactly 60. Time asleep is not part of it. |
 | `if`, `router` | Interface and gateway of the default route. These may belong to a VPN. |
 | `type`, `network` | Kind of connection (`wifi`, `ethernet`, `tether`, `vpn`, `offline`) and network name. Without a name it says `Wi-Fi` or `VPN`. |
 | `bssid` | Identifier of the access point, if macOS exposes it |

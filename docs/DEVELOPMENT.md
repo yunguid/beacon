@@ -88,7 +88,7 @@ All limits and intervals are values in the types below. Each has one instance in
 | `ReliabilityConfig` | `Support/Configuration.swift` | Limits of the watchdog, restart, deadlines for helpers and cleanup of old files |
 | `ActivityConfig` | `Shared/ActivityLevel.swift` | Intervals of each [activity level](HOW-IT-WORKS.md#activity-levels), and whether it measures the traffic of apps |
 | `WakeConfig` | `Support/wakeschedule.swift` | How early or late a job may run to share a wake |
-| `TroubleConfig` | `Monitoring/liveprobes.swift` | Which signs bring back full speed, and for how long |
+| `TroubleConfig` | `Monitoring/liveprobes.swift` | Which signs bring back full speed and for how long, and when trouble counts as lasting |
 | `AppSamplingConfig` | `Monitoring/appbandwidth.swift` | Length of the first measurement and the delay after the menu opens |
 | `HTTPFetchConfig` | `Monitoring/httpmessage.swift` | Size limits for replies, the wait for a missing DNS answer, and the `User-Agent` of the website checks |
 | `SignalQualityConfig` | `Shared/WiFiTypes.swift` | Limits of signal and noise for each rating |

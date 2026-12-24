@@ -47,6 +47,7 @@ Low Power Mode counts as battery on every Mac, because the user asked to save en
 - A job may run early by 15% of the shortest interval. It may also wait past its time for up to 35% of its own interval. At the normal level, the rates and the Wi-Fi reading therefore run with every second probe, which is every six seconds.
 - macOS may fire the timer later by up to 10% of the wait, to join the wakes of other apps. The last column therefore differs a little from minute to minute.
 - A change of level takes effect at once. The time since the last run counts against the new interval.
+- Trouble that has gone on for ten minutes uses the normal level, also on battery. The probes stay at three seconds then. Only the rates and the menu bar slow down, because an outage can last all night.
 - After sleep, every job is due and runs once. Missed runs are not repeated.
 
 This is what happens in one minute at the normal level:
@@ -69,12 +70,12 @@ Trouble brings probing back to full speed. These are the signs:
 | Sign | It counts for |
 | --- | --- |
 | A new network, a wake, the end of a speed test, or a switch between IPv4 and IPv6 pings | 17 seconds, enough for the first score |
-| The last IPv4 website round failed | Until a round succeeds, or 30 seconds without a new result |
-| Nothing got through, for example no website loaded | 60 seconds from the last such moment, so that it leaves the score as soon as on power |
-| A login page | Until the check finds the internet, or 15 seconds without a new result |
+| No website loaded in the last round | Until one loads, or 30 seconds without a new result |
+| No website loaded, or three pings of one round were lost | 60 seconds from the last such moment, so that it leaves the score as soon as on power |
+| A login page, or websites that load only over IPv6 | 15 seconds |
 | A ping, router probe or HTTPS reading failed, and the same target had answered within the last minute | 15 seconds |
 | A reply so slow or uneven that it causes a [warning](#recent-trouble-and-reconnects) | 15 seconds |
-| Replies are no longer slow | 30 seconds, at most once in ten minutes |
+| Slow replies ended after more than a minute | 30 seconds, at most once in ten minutes |
 
 A failed ping is one that was lost, answered by equipment nearby, or could not be run.
 
@@ -113,7 +114,7 @@ Beacon runs these checks:
 
 Router probes and pings start every three seconds, or every ten seconds [on battery](#activity-levels). A round can start a little earlier or later to share a wake with other work.
 
-While everything answers, the login page check and the website fetches run every 15 seconds, or every 20 seconds on battery. They run with every round while websites fail, a login page is found, or targets that worked fail. Slow replies alone bring no extra website checks. On a network that blocks pings, the website checks stay in every round, because they are the first to notice an outage.
+While everything answers, the login page check and the website fetches run every 15 seconds, or every 20 seconds on battery. They run with every round while IPv4 websites fail, in the first minute of a login page, and while targets that worked fail. Slow replies alone bring no extra website checks. On a network that blocks pings, the website checks stay in every round, because they are the first to notice an outage.
 
 - Each ping target, the router, the website checks, the login page check and the HTTPS fallback has its own lane. A slow request holds up only its own lane, and each lane runs one request at a time.
 - The ping targets start together as a round. A target that still waits for its timeout misses rounds and joins the next one after it finishes.
@@ -187,7 +188,7 @@ The login page check works in the same way. It uses plain HTTP, either address f
 IPv4 and IPv6 are checked separately:
 
 - Each round starts one site for each family. The two families start with different sites, and the first site alternates from round to round. The other site is fetched as soon as the first fails, or beside it if the first has not answered within 2 seconds.
-- A healthy round therefore makes two fetches, and a failing one four. A family counts as unreachable only after both sites have failed. If both hang, that takes up to 10 seconds.
+- A healthy round therefore makes two fetches, and a failing one four. A family counts as unreachable only after both sites have failed. If both hang, that takes up to 10 seconds, or 11 if the DNS server stays silent.
 - If the Mac has no route to the public IPv6 internet, the IPv6 fetches count as failed without being started. The result is the same, and a healthy round makes one fetch.
 
 ### When IPv4 fails
@@ -257,7 +258,7 @@ Jitter compares each reply with the one before it from the same target. If no ta
 On battery the score follows two more rules, so that it means the same as on power:
 
 - The seven extra seconds between two probes do not age a result. A score then rests on about the same number of probes at every pace, and a result counts for up to about 200 seconds. Without this rule, one lost ping would weigh as much on battery as three lost pings on power.
-- Two neighboring pings are further apart, so a latency that drifts slowly would look like jitter. Beacon therefore reduces each change by the square root of 3 seconds divided by the interval. At ten seconds, that is by almost half.
+- Two neighboring pings are further apart, so a latency that drifts slowly would look like jitter. Beacon therefore reduces each change by the square root of 3 seconds divided by the interval. At ten seconds, that is by almost half. If the latency jumps at random with every ping, the score shows only about 60% of that jitter.
 
 The displayed score is an average over 10 seconds and changes at most once every 10 seconds. A spinner stands in for it until three rounds of probes are complete. While there is no latency yet, the menu bar shows `✕` and no score. A confirmed outage shows at once. After it, the 0% does not enter the average.
 
@@ -338,7 +339,7 @@ HTTPS and some VPNs send lost packets again, so loss shows as delay or not at al
 ### How the answer stays steady
 
 - **Loss must be clear.** The router gets one probe where the internet gets five, so chance matters. Beacon adds up the new loss of the router and takes off half of the new loss of the internet. Clearly above zero, the packets get lost on the link. Clearly below zero, they get lost behind it. In between, the cause is not clear yet.
-- **Ten seconds.** Any other answer must stay the same for ten seconds before the row changes. What macOS reports, an outage and a failed website check show at once.
+- **Ten seconds.** Any other answer must stay the same for ten seconds before the row changes. What macOS reports, an outage and a failed website check show at once. When Wi-Fi comes back, the row says “Checking the connection.” until something is known.
 - **A lower limit for the end.** A problem starts at 3% loss and ends below 1.8%. Delay has the same rule. With one limit for both, the row would switch back and forth.
 - **Old loss does not count.** A report covers one minute, so it still shows the loss of an outage that is over. Beacon counts only loss from after the outage. The same holds when the signal changes between Weak and Good, for example because you moved closer.
 - **Routers that drop probes.** Some routers forward everything but ignore many probes that are sent to them. While the internet is fine, Beacon notes how much the router usually loses. From 3% on it no longer uses the router as evidence, and the answer is “not clear” instead of “router”.
@@ -492,7 +493,7 @@ Short outages count too, whether or not there was a notification. These are not 
 
 - Wi-Fi that was switched off, and sleep
 - a move to another network, if the link is back within ten seconds. After a longer pause the history shows an outage and a change of network.
-- a Mac on which no website has loaded since the start or the last wake. An answered ping is not enough.
+- a failure that was there from the start or the last wake on, before any website has loaded. The Mac may only need a moment to get online. If the failure lasts until its [notification](#outage-and-recovery) is due, it counts after all, from its beginning.
 
 ### The history window
 
@@ -544,7 +545,7 @@ Time in which nothing is known counts neither towards an outage nor towards a re
 
 ### Outage and recovery
 
-Beacon first has to confirm an outage, which takes [at most about 40 seconds](#how-soon-an-outage-shows). The outage must then last another 15 seconds. A login page must last 2 minutes, because macOS opens its own window for it.
+Beacon first has to confirm an outage, which takes [at most about 40 seconds](#how-soon-an-outage-shows). The outage must then last another 15 seconds. A login page must last 2 minutes, because macOS opens its own window for it. The text of the notification is the [first row of the menu](USER-GUIDE.md#where-a-problem-is) at that moment.
 
 An outage is over when the internet has worked for 20 seconds. This is longer than one round of website checks. In a shorter time, answered pings could look like a recovery while no website opens.
 
@@ -566,7 +567,7 @@ Without this rule a bad connection reaches the hourly limit all day, which makes
 
 The fourth drop gives one **Connection keeps dropping**. If Wi-Fi is in use and Weak at that moment, it names the signal as the likely cause. It does not come during an announced outage, because then the user waits for the end. If the fourth drop is the end of such an outage, only **Back online** comes, and this one waits for the next drop. Another one needs 2 hours without a drop, and 8 hours since the last one.
 
-A move to another network is not a drop. Beacon knows it only by the network name, which needs Location access. Without that, four moves within 2 hours look like four drops.
+A move to another network, to a cable or to a VPN is not a drop. Without Location access Beacon knows another Wi-Fi only by its router. What has not worked since the start or the last wake cannot drop.
 
 ### Weak Wi-Fi
 
@@ -580,6 +581,7 @@ Time with a Weak signal counts up, and time with a better signal counts down. Th
 ### When Beacon waits
 
 - After start, wake and a change of network, Beacon sends no outage and no weak signal for 30 seconds. Failures from the old network do not count for the new one. Once an outage is a minute old, further changes add no more waiting. Otherwise a connection that keeps changing and never works would stay quiet.
+- Right after a wake macOS still names the old network. Beacon trusts that only after it has measured something over it, or when macOS reports a new link.
 - A sleeping Mac wakes for short background work without saying so. Beacon sends nothing until macOS reports the wake, or until 10 minutes have passed without a gap. After a wake it starts again from what it sees then. It keeps an announced outage, a weak spot that it already told and the drops of the last 2 hours.
 - Beacon forgets a loss of the network when Wi-Fi is off, even if it went off a moment before or after the link. A Mac that used a cable for at least 30 seconds is different, because there the cable got lost.
 - If two updates are more than 30 seconds apart, nobody watched the time in between. It counts as 30 seconds, and Beacon waits as after a change of network. A clock that was set back counts as no time.

@@ -102,6 +102,7 @@ If your router does not answer pings, Beacon tries DNS, TCP and DHCP INFORM, and
 
 | Message | Meaning | Score |
 | --- | --- | --- |
+| **no network connection** | The Mac has no network. The first row says why. | None at first, then 0% |
 | **internet sites unreachable** or **IPv4 internet unavailable** | No website loads, even if pings still work. | 0% |
 | **DNS not resolving names; pings still answer** | The names of websites cannot be looked up, but pings still answer. | 0% |
 | **IPv4 unavailable; IPv6 is working** | Websites load only over IPv6. Latency and health now describe that path. | A third, but at least 1% |
@@ -178,9 +179,9 @@ Three charts show signal, latency and packet loss on one time axis:
 - A thin upright line is a roam. A dotted one is a change of network.
 - Move the pointer over the charts to read all values of one moment.
 
-Below the charts are the 20 newest events. **End not recorded** means that Beacon was not running when the outage ended. Then only the measured time counts.
+Below the charts are the 20 newest events. When a VPN starts, the list says **Network changed to VPN**. **End not recorded** means that Beacon was not running when the outage ended. Then only the measured time counts.
 
-Close the window with Command-W. Beacon remembers its size and place.
+Close the window with Command-W. The app that you used before gets the keyboard back. Beacon remembers the size and place of the window.
 
 ## Notifications
 

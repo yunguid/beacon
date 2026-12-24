@@ -29,7 +29,7 @@ The decisions are in types that import only Foundation and get the time as a val
 
 ### Monitoring
 
-- `LiveProbes` runs the probe lanes and gets the interval of the current activity level with every poll. Its `trouble` is the one signal that something is wrong. During trouble it uses the fast interval, whatever it is given. `TroubleSigns` has the rules.
+- `LiveProbes` runs the probe lanes and gets the interval of the current activity level with every poll. Its `trouble` is the one signal that something is wrong. During trouble it uses the fast interval, whatever it is given. `troubleIsLasting` lets the rest of the app slow down again in a long outage. `TroubleSigns` has the rules.
 - `Latency` has the probes themselves: ping targets, website and login page checks, and the HTTPS trace. `ICMPPinger` and `IPv6Pinger` send pings inside the app. `DatagramReceiver` reads the ping socket and closes it when no read can be running any more.
 - `HTTPFetch` makes one request on one new connection. See [Website checks](#website-checks).
 - `LocalProbeSession` chooses the protocol for the router. `LocalProtocols` exchanges the packets.
@@ -81,10 +81,10 @@ The HTTPS fallback over IPv4 and the speed test use URLSession. These checks do 
 - Website checks send `User-Agent: Mozilla/5.0 (compatible; Beacon)`. The login page check sends `CaptiveNetworkSupport/1.0 wispr`, as macOS does.
 - Headers have the same limit of 64 KB as the content.
 - Network.framework does not give up when it cannot connect. It waits for the network to change. A check says what is true now, so waiting ends it at once, and it counts as failed.
-- Network.framework also says nothing about a DNS server that stays silent. If time runs out before there is a connection, the check asks macOS for the name once, for at most one second. No answer means that the name was not found. A network that works never pays for this.
+- Network.framework also says nothing about a DNS server that stays silent. If time runs out before there is a connection, the check asks macOS for the name once, for at most one second. No answer means that the name was not found. A network that works never pays for this. The lookup has a queue of its own, because the DNS service of macOS can hold a caller for a minute when it hangs.
 - Before a failure counts, Beacon opens and closes a socket. If that fails, the check is unmeasured, because a lack of descriptors can look like many other errors.
 - After its deadline a fetch gets 2 seconds to report its end. Then the check is unmeasured.
-- The login page check does not ask how a reply ended. Half a login page is still a login page.
+- The login page check does not ask how a reply ended. Half a login page is still a login page, and it can have any encoding.
 
 [LOGS](LOGS.md#probe-results) lists every outcome.
 
@@ -183,7 +183,7 @@ Beacon has no Dock icon, which needs some care:
 
 - Beacon is not the active app when its menu closes. `NSApp.activate()` alone may leave the window behind the active app. The controller therefore uses `activate(ignoringOtherApps:)` and `orderFrontRegardless()`.
 - There is no main menu for Command-W. The window handles it in `performKeyEquivalent(with:)`.
-- A menu bar app stays active without a window, and the keyboard would then go nowhere. When the window closes and Beacon has no other window in front, the previous app becomes active again.
+- A menu bar app stays active without a window, and the keyboard would then go nowhere. When the last window closes, which can also be the About panel, Beacon hides itself. The previous app then becomes active again.
 - The window opens on the current desktop, also beside an app in full screen.
 
 The charts have their own rules:
