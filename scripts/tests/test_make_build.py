@@ -22,7 +22,7 @@ class MakeBuildIntegrationTests(unittest.TestCase):
             shutil.copy2(repo / "Makefile", root / "Makefile")
             for script in ["prepare-swift-build.py", "run-if-stale.py", "generate-icon.swift"]:
                 shutil.copy2(repo / "scripts" / script, root / "scripts" / script)
-            for filename in ["Info.plist", "AppIcon.icns"]:
+            for filename in ["Info.plist", "Beacon.entitlements", "AppIcon.icns"]:
                 shutil.copy2(repo / "Resources" / filename, root / "Resources" / filename)
             (source / "main.swift").write_text("print(message())\n")
             value = source / "value.swift"
@@ -90,6 +90,9 @@ class MakeBuildIntegrationTests(unittest.TestCase):
             self.assertEqual(binary.stat().st_mtime_ns, compiled_at)
             subprocess.run(["codesign", "--verify", "--strict", str(root / "Beacon.app")], check=True,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            signed = subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", str(root / "Beacon.app")],
+                                             stderr=subprocess.DEVNULL)
+            self.assertEqual(plistlib.loads(signed), {"com.apple.security.personal-information.location": True})
 
             renamed.write_text("not valid Swift !!!\n")
             make(succeeds=False)

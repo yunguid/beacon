@@ -18,7 +18,8 @@ jobs:
       # GitHub sometimes has no free Mac of one kind. The other one still gives a result.
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        # `xcode-27` is GitHub's name for its Macs with macOS 27.
+        os: [macos-15, macos-26, xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
