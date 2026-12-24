@@ -363,23 +363,26 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
     }
 
     /// The longest time until the score is back at 90 after an outage of this length. No website check
-    /// notices the short one, because the next one finds that everything works.
-    @Test(arguments: [6, 120.0]) func theScoreRecoversAsFastOnBatteryAsOnPower(length: TimeInterval) throws {
+    /// may notice a short one beyond the router. The router itself brings full speed sooner, because
+    /// it has less time to answer.
+    @Test(arguments: [(6.0, false), (6.0, true), (120.0, true)])
+    func theScoreRecoversAsFastOnBatteryAsOnPower(length: TimeInterval, atTheRouter: Bool) throws {
         func recovery(onBattery: Bool, activity: ActivityConfig = Configuration.activity) -> TimeInterval {
-            stride(from: 300.0, to: 321, by: 3.5).map { start in
+            stride(from: 200.0, to: 221, by: 3.5).map { start in
                 let end = start + length
                 let simulation = ProbeSimulation(onBattery: onBattery, activity: activity) { now in
                     var network = Network()
-                    if (start..<end).contains(now) { network = Outage.packetsVanish.network(true); network.router = .silent }
+                    if (start..<end).contains(now) { network = Outage.packetsVanish.network(true); if atTheRouter { network.router = .silent } }
                     return network
                 }
                 var lastBad = end
                 simulation.observe = {
+                    guard $0.now > end else { return }
                     for report in [$0.health.report(now: $0.now), $0.localHealth.report(now: $0.now)] {
-                        if let score = report?.score, score < 90, $0.now > end { lastBad = $0.now }
+                        if let score = report?.score, score < 90 { lastBad = $0.now }
                     }
                 }
-                simulation.run(until: end + 200)
+                simulation.run(until: end + 90)
                 return lastBad - end
             }.max()!
         }
@@ -392,15 +395,15 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
     /// replies would stay in the score for three times as long.
     @Test func theScoreRecoversFromALongSlowPhaseAsFastOnBatteryAsOnPower() {
         func recovery(onBattery: Bool) -> TimeInterval {
-            stride(from: 600.0, to: 621, by: 3.5).map { end in
+            stride(from: 320.0, to: 341, by: 3.5).map { end in
                 let simulation = ProbeSimulation(onBattery: onBattery) { now in
                     var network = Network()
-                    if (300..<end).contains(now) { network.pingMs = 700 }
+                    if (200..<end).contains(now) { network.pingMs = 700 }
                     return network
                 }
                 var lastBad = end
                 simulation.observe = { if $0.now > end, let score = $0.health.report(now: $0.now)?.score, score < 90 { lastBad = $0.now } }
-                simulation.run(until: end + 200)
+                simulation.run(until: end + 90)
                 return lastBad - end
             }.max()!
         }
@@ -443,7 +446,8 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
             }
             var time: TimeInterval = 0, lost = 0.0, last: (at: TimeInterval, loss: Double)?
             simulation.observe = {
-                if let last, last.at > 120 { time += $0.now - last.at; lost += last.loss * ($0.now - last.at) }
+                guard $0.now > 120 else { return }
+                if let last { time += $0.now - last.at; lost += last.loss * ($0.now - last.at) }
                 last = $0.health.report(now: $0.now).map { [now = $0.now] in (now, $0.loss) }
             }
             simulation.run(until: 1500)
@@ -539,6 +543,18 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
             simulation.run(until: 1500)
             #expect(lowest >= 95 && !warned, "battery \(onBattery): \(lowest)%")
         }
+    }
+
+    /// The first change is too slow for a warning on battery, but it brings full speed, and that shows the jitter.
+    @Test func realJitterStillBringsAWarningOnBattery() throws {
+        let simulation = ProbeSimulation(onBattery: true) { now in
+            var network = Network()
+            if now >= 300, Int(now / 3) % 2 == 0 { network.pingMs = 170 }
+            return network
+        }
+        simulation.observe = { if $0.warnings.labels(now: $0.now).contains("network jitter") { $0.stopped = true } }
+        simulation.run(until: 330)
+        #expect(simulation.stopped && simulation.now > 300)
     }
 
     @Test func theSameChangeOfDelayIsAWarningOnlyAfterAShortWait() {
