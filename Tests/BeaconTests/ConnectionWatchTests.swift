@@ -488,6 +488,7 @@ private let start: TimeInterval = 4 * minute
         day.play(until: start)
         day.speedTest(for: 10) { day.loseLink() }
         day.play(until: start + 60)
+        #expect(day.hasOutages((start + 5, nil, .offline)), "\(day.outages)")
         day.joinAgain()
         day.play(until: start + 120)
         #expect(day.hasOutages((start + 5, day.answer(from: start + 60), .offline)), "\(day.outages)")

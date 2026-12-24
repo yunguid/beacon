@@ -176,7 +176,9 @@ extension AppDelegate: NSMenuDelegate {
 
     // MARK: - Commands
 
-    @objc func showHistory(_ sender: Any?) { historyWindow?.show() }
+    /// The attribute is needed for the SDK of macOS 15. There only the methods of an app delegate
+    /// belong to the main actor, and not the whole class.
+    @MainActor @objc func showHistory(_ sender: Any?) { historyWindow?.show() }
 
     @objc func revealDiagnosticLog() {
         let log = DiagLog.shared
