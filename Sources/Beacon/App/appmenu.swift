@@ -176,8 +176,7 @@ extension AppDelegate: NSMenuDelegate {
 
     // MARK: - Commands
 
-    /// The attribute is needed for the SDK of macOS 15. There only the methods of an app delegate
-    /// belong to the main actor, and not the whole class.
+    /// Without the attribute only the methods of the delegate protocols belong to the main actor.
     @MainActor @objc func showHistory(_ sender: Any?) { historyWindow?.show() }
 
     @objc func revealDiagnosticLog() {

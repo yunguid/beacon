@@ -211,7 +211,7 @@ private let minute: TimeInterval = 60
 /// What a test is about begins here, after quiet minutes that calibrate everything.
 private let start: TimeInterval = 4 * minute
 
-@Suite struct ConnectionWatchTests {
+@Suite(.serialized) struct ConnectionWatchTests {
 
     @Test(arguments: [false, true]) func anOrdinaryHourIsAPlainLine(onBattery: Bool) throws {
         let day = Day(onBattery: onBattery)

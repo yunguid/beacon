@@ -210,7 +210,9 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
     return zip(late, late.dropFirst()).map { $1 - $0 }
 }
 
-@Suite struct ProbeRhythmTests {
+/// One at a time, like every suite that uses the simulation: it blocks the thread of the test while a
+/// website round runs, see `onOwnThread`.
+@Suite(.serialized) struct ProbeRhythmTests {
     private typealias Network = ProbeSimulation.Network
 
     @Test(arguments: [0, 0.5, 1]) func aHealthyNetworkOnBatteryIsProbedSlowlyAndNeedsNoFallback(lateness: Double) throws {

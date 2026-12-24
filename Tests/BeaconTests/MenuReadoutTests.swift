@@ -78,6 +78,47 @@ import Testing
         }
     }
 
+    @Test func onlyADiagnosisThatNamesAPlaceUsesTheWarningColor() throws {
+        let item = MenuReadoutItem(readout: .diagnosis(nil))
+        let value = try #require(item.view?.subviews.compactMap { $0 as? NSTextField }.dropFirst().first)
+        for place in [FaultLocation.none, .unknown, .offline, .loginPage, .dns, .wifi, .router, .internet] {
+            item.content = .diagnosis(Diagnosis(location: place, summary: "The router answers slowly.", evidence: ["Signal -55 dBm"]))
+            #expect((value.textColor == .labelColor) == (place == .none || place == .unknown), "\(place)")
+        }
+    }
+
+    /// The summary may take two lines. The evidence comes below it, and only when it explains a problem.
+    @Test func aDiagnosisShowsItsWholeTextAndItsEvidence() throws {
+        let summary = "The internet connection behind the router loses packets. The provider can help."
+        let item = MenuReadoutItem(readout: .diagnosis(Diagnosis(location: .internet, summary: summary, evidence: ["Loss 12%", "Router fine"])))
+        let view = try #require(item.view)
+        view.layoutSubtreeIfNeeded()
+        let labels = view.subviews.compactMap { $0 as? NSTextField }.filter { !$0.stringValue.isEmpty }
+        #expect(labels.map(\.stringValue) == [summary, "Loss 12% · Router fine"])
+        for label in labels {
+            let needed = try #require(label.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: label.frame.width, height: 200)).height
+            #expect(label.frame.height >= needed && label.frame.maxY <= view.bounds.height)
+        }
+        #expect(labels[1].frame.minY >= labels[0].frame.maxY)
+        item.content = .diagnosis(Diagnosis(location: .none, summary: "All fine.", evidence: ["Signal -55 dBm"]))
+        #expect(!view.subviews.contains { ($0 as? NSTextField)?.stringValue.contains("Signal") == true })
+    }
+
+    @Test func theWiFiRowHasRoomForEveryState() throws {
+        let sample = WiFiSample(at: Date(), interface: "en0", ssid: "Example Network", bssid: "02:00:00:00:00:01", rssi: -61, noise: -92, txRateMbps: 780)
+        let readings = [WiFiReading(at: Date(), state: .notJoined), WiFiReading(at: Date(), state: .off),
+                        WiFiReading(at: Date(), state: .joined, sample: sample)]
+        for reading in readings {
+            let row = MenuReadout.wifi(reading)
+            #expect(row.value == WiFiReadout(reading).value)
+            let item = MenuReadoutItem(readout: row)
+            let view = try #require(item.view)
+            view.layoutSubtreeIfNeeded()
+            let value = try #require(view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == row.value })
+            #expect((row.value as NSString).size(withAttributes: [.font: value.font!]).width <= value.frame.width, "\(row.value)")
+        }
+    }
+
     @Test func healthColorUsesNumericScoreInsteadOfFormattedText() throws {
         var row = MenuReadout.health(.health, score: 49, parts: ["detail"])
         row.value = "Excellent"

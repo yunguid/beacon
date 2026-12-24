@@ -26,13 +26,15 @@ jobs:
         with:
           persist-credentials: false
       - run: swift --version
-      # Tests that hang show what each thread waits for, long before the job runs out of time.
+      # One test at a time. Many tests block a thread or measure real time. These Macs have three
+      # cores, so a few such tests would hold up all others. A run that still hangs after ten
+      # minutes shows where it waits.
       - name: make test
         run: |
           (until pid=$(pgrep -f swiftpm-testing-helper | head -1) && [ -n "$pid" ]; do sleep 2; done
-          sleep 150
+          sleep 600
           sudo sample "$pid" 2 -file /tmp/hung-tests.txt && cat /tmp/hung-tests.txt && kill -9 "$pid") &
-          make test
+          make test TEST_FLAGS=--no-parallel
       # Each step runs even if the one before it failed, so one run shows every problem.
       - run: make test-build
         if: ${{ !cancelled() }}
