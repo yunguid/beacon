@@ -452,10 +452,15 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         /// Loss in the health report after twenty answers and a failure at one pace, and after one
         /// more wait if there is one.
         func loss(interval: TimeInterval, thenWaiting wait: TimeInterval? = nil) -> Double? {
+            report(interval: interval, thenWaiting: wait) { $0 < 20 ? 20 : nil }?.loss
+        }
+
+        /// The health report after 21 rounds with these delays. nil is a lost ping.
+        func report(interval: TimeInterval, thenWaiting wait: TimeInterval? = nil, delay: (Int) -> Double?) -> HealthReport? {
             var live = LiveHealthTracker(), local = LocalHealthTracker()
             live.probeInterval = interval; local.probeInterval = interval
             for round in 0...20 {
-                let at = Double(round) * interval, ms: Double? = round < 20 ? 20 : nil
+                let at = Double(round) * interval, ms = delay(round)
                 switch self {
                 case .router: local.record(ms.map { .reply(.init(ms: $0, hops: nil)) } ?? .lost, at: at)
                 case .https: live.recordFallback(ms, at: at)
@@ -466,7 +471,7 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
             }
             if let wait { live.probeInterval = wait; local.probeInterval = wait }
             let now = 20 * interval + (wait ?? 0)
-            return self == .router ? local.report(now: now)?.loss : live.transportReport(now: now)?.loss
+            return self == .router ? local.report(now: now) : live.transportReport(now: now)
         }
     }
 
@@ -481,6 +486,47 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         }
     }
     private static let sources = Array(Source.allCases.indices)
+
+    /// Delay that wanders at random moves √(10/3) times as far in ten seconds as in three.
+    @Test(arguments: ProbeRhythmTests.sources) func aChangeOfDelayCountsForLessAfterALongerWait(index: Int) throws {
+        func jitter(_ interval: TimeInterval) -> Double? {
+            Source.allCases[index].report(interval: interval) { $0 % 2 == 0 ? 20 : 120 }?.jitterMs
+        }
+        #expect(abs(try #require(jitter(3)) - 100) < 0.001)
+        #expect(abs(try #require(jitter(10)) - 100 * 0.3.squareRoot()) < 0.001)
+    }
+
+    /// Delay that swings between 20 and 220 ms every half minute moves by 60 ms in three seconds and by
+    /// 170 ms in ten. Traffic of others on the same line does that.
+    @Test func delayThatMovesSlowlyIsNoJitterAtAnyInterval() {
+        for onBattery in [false, true] {
+            let simulation = ProbeSimulation(onBattery: onBattery) { now in
+                var network = Network()
+                network.pingMs = 120 + 100 * sin(2 * .pi * now / 30.39)
+                return network
+            }
+            var lowest = 100, warned = false
+            simulation.observe = {
+                guard $0.now > 120 else { return }
+                lowest = min(lowest, $0.health.report(now: $0.now)?.score ?? 0)
+                warned = warned || $0.warnings.labels(now: $0.now).contains("network jitter")
+            }
+            simulation.run(until: 1500)
+            #expect(lowest >= 95 && !warned, "battery \(onBattery): \(lowest)%")
+        }
+    }
+
+    @Test func theSameChangeOfDelayIsAWarningOnlyAfterAShortWait() {
+        func warns(_ first: TimeInterval, _ second: TimeInterval) -> Bool {
+            var warnings = RecentTrouble()
+            warnings.record(.wan(20), target: "a", label: "network", at: 0, interval: first)
+            warnings.record(.wan(170), target: "a", label: "network", at: first, interval: second)
+            return warnings.labels(now: first) == ["network jitter"]
+        }
+        #expect(warns(3, 3) && !warns(10, 10))
+        // The pace changed between the two replies, so the wait was planned at the slower one.
+        #expect(!warns(10, 3) && !warns(3, 10))
+    }
 
     @Test func aResetKeepsTheProbeInterval() {
         var live = LiveHealthTracker(), local = LocalHealthTracker()

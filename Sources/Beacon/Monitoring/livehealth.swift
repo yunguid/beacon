@@ -28,6 +28,14 @@ enum ProbeAge {
         }
         return ages
     }
+
+    /// The part of a change in delay that counts as jitter after a planned wait. Delay also moves
+    /// slowly, so replies that are further apart differ by more. How much more depends on the
+    /// network. The square root is right for delay that wanders at random, which lies between a
+    /// steady drift and a change with every ping.
+    static func jitterShare(after wait: TimeInterval, usual: TimeInterval = Configuration.monitoring.probeInterval) -> Double {
+        (usual / max(usual, wait)).squareRoot()
+    }
 }
 
 /// Partial rounds are replaced as replies arrive, never counted as extra probe cycles.
@@ -85,10 +93,14 @@ struct LiveHealthTracker {
 
     /// The samples within the health window, dated so that the model sees these ages.
     private func modelSamples(_ rounds: [Round], now: TimeInterval) -> [HealthSample] {
-        zip(rounds, ages(of: rounds, now: now)).compactMap { round, age in
+        zip(rounds.indices, ages(of: rounds, now: now)).compactMap { index, age in
             guard age <= config.window else { return nil }
-            var sample = round.sample
+            var sample = rounds[index].sample
             sample.at = now - age
+            if index > 0 {
+                let wait = max(rounds[index - 1].interval, rounds[index].interval)
+                sample.jitterShare = ProbeAge.jitterShare(after: wait, usual: monitoring.probeInterval)
+            }
             return sample
         }
     }
@@ -230,15 +242,18 @@ struct RecentTrouble {
     enum Warning: String { case latency, jitter, loss }
     /// When each warning ends.
     private var events: [String: TimeInterval] = [:]
-    private var previous: [String: Double] = [:]
+    private var previous: [String: (ms: Double, interval: TimeInterval)] = [:]
 
-    /// The warnings one reply deserves, compared with the previous one from the same target.
-    static func warnings(ms: Double, previous: Double?, config: MonitoringConfig = Configuration.monitoring,
+    /// The warnings one reply deserves, compared with the previous one from the same target. `wait`
+    /// is the planned time between the two. The speed of a change counts, because delay that only
+    /// moves slowly also differs a lot after a long wait.
+    static func warnings(ms: Double, previous: Double?, wait: TimeInterval, config: MonitoringConfig = Configuration.monitoring,
                          health: HealthConfig = Configuration.health) -> [Warning] {
         var warnings: [Warning] = []
         if Health.latencyPenalty(ms, config: health) > config.recentTroublePenalty { warnings.append(.latency) }
-        if let previous, Health.jitterPenalty(abs(ms - previous), latencyMs: max(ms, previous), config: health) > config.recentTroublePenalty {
-            warnings.append(.jitter)
+        if let previous {
+            let change = abs(ms - previous) * min(1, config.probeInterval / wait)
+            if Health.jitterPenalty(change, latencyMs: max(ms, previous), config: health) > config.recentTroublePenalty { warnings.append(.jitter) }
         }
         return warnings
     }
@@ -250,8 +265,9 @@ struct RecentTrouble {
         var warnings: [Warning] = []
         switch verdict {
         case .wan(let ms):
-            warnings = Self.warnings(ms: ms, previous: previous[target], config: config, health: health)
-            previous[target] = ms
+            let before = previous[target]
+            warnings = Self.warnings(ms: ms, previous: before?.ms, wait: max(before?.interval ?? 0, interval), config: config, health: health)
+            previous[target] = (ms, interval)
         case .noReply:
             // A destination that never answered may simply block probing.
             if previous[target] != nil { warnings = [.loss] }

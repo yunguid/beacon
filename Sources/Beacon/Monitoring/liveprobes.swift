@@ -72,8 +72,10 @@ struct TroubleSigns {
             + Double(Configuration.health.minCycles) * config.probeInterval
     }
 
+    /// A change of delay counts in full here, however long the wait was. Only full speed can show
+    /// whether it is jitter.
     mutating func answered(_ target: String, ms: Double, at now: TimeInterval) {
-        if !RecentTrouble.warnings(ms: ms, previous: replies[target]?.ms, config: config).isEmpty {
+        if !RecentTrouble.warnings(ms: ms, previous: replies[target]?.ms, wait: config.probeInterval, config: config).isEmpty {
             slow.add(at: now, limit: limits.minorSignLimit)
         }
         replies[target] = (ms, now)
