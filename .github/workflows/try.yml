@@ -1,0 +1,38 @@
+name: Try on a Mac
+
+# Temporary branch. It looks at the running app and compares its cost with NetMenu.
+on:
+  push:
+    branches: [try/mac-runner]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make app ARCHS=arm64
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/look.sh
+        timeout-minutes: 25
+  compare:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: make app ARCHS=arm64
+      - run: git worktree add ../netmenu c6a9bd0 && make -C ../netmenu app ARCHS=arm64
+      - run: bash try/compare.sh
+        timeout-minutes: 60
