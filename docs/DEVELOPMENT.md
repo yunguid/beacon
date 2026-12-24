@@ -23,6 +23,7 @@ make run
 | `make test` | Runs the Swift Testing suites, which need no internet. See [Testing](#testing). |
 | `make test-build` | Tests the build scripts with a tiny Swift program |
 | `make check` | Builds, runs `./build/Beacon --sample` and checks that its last line is valid JSON. It uses the internet. |
+| `make launch-check` | Builds the app, opens it, waits until it has measured the connection, and quits it. Quit your own Beacon first. |
 | `make dist` | Builds and signs the app, packs `dist/Beacon-<version>.zip` and prints its SHA-256 |
 | `make notarize` | Packs the app, sends it to Apple for notarization, staples it and packs it again. It needs a signing identity and stored credentials. |
 | `make icon` | Makes `Resources/AppIcon.icns` from the icon script when needed |

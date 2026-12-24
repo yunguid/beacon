@@ -17,7 +17,7 @@ DIST_DIR := dist
 DIST_ZIP := $(DIST_DIR)/Beacon-$(VERSION).zip
 ICON := Resources/AppIcon.icns
 
-.PHONY: build check test test-build app run dist notarize icon clean FORCE
+.PHONY: build check test test-build app launch-check run dist notarize icon clean FORCE
 
 # Command Line Tools ship Swift Testing outside the default search path; Xcode finds it on its own.
 # Their _Testing_Foundation overlay lacks module interfaces; these tests need only core Testing.
@@ -119,6 +119,9 @@ $(BUNDLE_SIGNATURE): $(BUNDLE_BINARY) $(BUNDLE_PLIST) $(BUNDLE_ICON) build/sign-
 	fi; touch $@'
 
 app: $(BUNDLE_SIGNATURE)
+
+launch-check: app
+	bash scripts/launch-check.sh
 
 run: app
 	open Beacon.app

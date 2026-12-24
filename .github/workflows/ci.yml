@@ -36,3 +36,6 @@ jobs:
         if: ${{ !cancelled() }}
       - run: make app ARCHS=arm64
         if: ${{ !cancelled() }}
+      - run: make launch-check ARCHS=arm64
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
