@@ -54,7 +54,8 @@ private final class SimTransport: SpeedTransport, @unchecked Sendable {
             let n = min(chunk, size - sent)
             let (doneAt, stalled) = link.lock.withLock { () -> (TimeInterval, Bool) in
                 if link.stallAfterBytes.map({ link.moved >= $0 }) == true { return (0, true) }
-                let start = max(BandwidthClock.now(), link.nextFree)
+                // While a transfer runs, the line does not wait for this thread to wake up.
+                let start = sent == 0 ? max(BandwidthClock.now(), link.nextFree) : link.nextFree
                 link.nextFree = start + Double(n) / link.bytesPerSecond
                 return (link.nextFree, false)
             }
