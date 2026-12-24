@@ -66,3 +66,15 @@ jobs:
       - run: swiftc -O try/ui.swift -o /tmp/ui
       - run: bash try/look2.sh
         timeout-minutes: 10
+  pictures:
+    if: contains(github.event.head_commit.message, '[pictures]')
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make app ARCHS=arm64
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/pictures.sh
+        timeout-minutes: 9
