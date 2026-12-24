@@ -20,21 +20,17 @@ jobs:
       matrix:
         os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: swift --version
-      # One test at a time. Many tests block a thread or measure real time. These Macs have three
-      # cores, so a few such tests would hold up all others. A run that still hangs after ten
-      # minutes shows where it waits.
-      - name: make test
-        run: |
-          (until pid=$(pgrep -f swiftpm-testing-helper | head -1) && [ -n "$pid" ]; do sleep 2; done
-          sleep 600
-          sudo sample "$pid" 2 -file /tmp/hung-tests.txt && cat /tmp/hung-tests.txt && kill -9 "$pid") &
-          make test TEST_FLAGS=--no-parallel
+      # One test at a time. Many tests block a thread or measure real time, and these Macs have
+      # three cores, so a few such tests would hold up all others. The log names each test when it
+      # starts, so the last name belongs to a test that hangs.
+      - run: make test SWIFT_TEST_FLAGS=--no-parallel
+        timeout-minutes: 15
       # Each step runs even if the one before it failed, so one run shows every problem.
       - run: make test-build
         if: ${{ !cancelled() }}
