@@ -1,0 +1,314 @@
+import Foundation
+
+// Gives the fault finder, the history and the alerts the same measurements of the same moment, and
+// finds out when an outage really began and ended. Everything here is plain values, so tests can
+// play written timelines. App/beacon.swift feeds it, and stores, sends or shows what it returns.
+
+struct ConnectionWatchConfig: Equatable, Sendable {
+    /// A lost link that comes back on another network within this time was a change of network and
+    /// not an outage. The radio and the link are also read at different moments, so this is the
+    /// time to learn that Wi-Fi was switched off.
+    var linkLossHold: TimeInterval = 10
+}
+
+extension Configuration {
+    /// Timing of the outages in the history.
+    static let connectionWatch = ConnectionWatchConfig()
+}
+
+struct ConnectionWatch {
+    /// What one call has brought.
+    struct Output: Equatable, Sendable {
+        var points: [HistoryPoint] = []
+        var events: [HistoryEvent] = []
+        var alerts: [BeaconAlert] = []
+    }
+
+    /// For the menu. nil until the first update.
+    private(set) var diagnosis: Diagnosis?
+
+    private var tracker = DiagnosisTracker()
+    private var history = HistoryAccumulator()
+    private var policy = AlertPolicy()
+    private var outages = OutageLog()
+
+    private var wifi: WiFiReading?
+    /// Targets that have answered since the Mac joined this network. Many networks block pings, and
+    /// a target that never answers says nothing about loss.
+    private var answered: Set<String> = []
+    private var lastReply: Date?
+    /// The last network with a link.
+    private var network: Identity?
+    private var isOffline = false
+    private var testStarted: Date?
+    /// Length of all speed tests so far. The fault finder and the alerts do not count this time.
+    private var tested: TimeInterval = 0
+
+    /// Speed tests fill the line on purpose, a sleeping Mac may have switched off its radio, and
+    /// without a link it is the link that failed and not the probe.
+    private var isMeasuring: Bool { testStarted == nil && !policy.isAsleep && !isOffline }
+
+    // MARK: Measurements
+
+    mutating func add(_ reading: WiFiReading) -> Output {
+        wifi = reading
+        guard !policy.isAsleep else { return Output() }
+        return Output(points: history.add(reading).map { [$0] } ?? [])
+    }
+
+    mutating func add(_ roam: RoamEvent) -> Output { Output(events: [.roam(roam)]) }
+
+    /// - Parameter started: when the ping was sent. A lost one is known only seconds later.
+    mutating func ping(_ target: String, _ verdict: Latency.EchoVerdict, started: Date, at date: Date) -> Output {
+        guard isMeasuring else { return Output() }
+        switch verdict {
+        case .wan(let ms):
+            answered.insert(target)
+            lastReply = date
+            outages.connection.worked(at: started)
+            return measured(latencyMs: ms, loss: 0, at: date)
+        case .onPath, .noReply:
+            guard answered.contains(target) else { return Output() }
+            outages.connection.failed(at: started)
+            return measured(loss: 1, at: date)
+        case .unmeasured:
+            return Output()
+        }
+    }
+
+    /// The HTTPS fallback runs while no ping is answered. One that ends after the pings are back
+    /// says nothing new.
+    mutating func fallback(_ ms: Double?, at date: Date) -> Output {
+        let target = "https"
+        let pingsWork = lastReply.map { date.timeIntervalSince($0) < Configuration.monitoring.wanFreshFor } ?? false
+        guard isMeasuring, !pingsWork else { return Output() }
+        if let ms {
+            answered.insert(target)
+            outages.connection.worked(at: date)
+            return measured(latencyMs: ms, at: date)
+        }
+        guard answered.contains(target) else { return Output() }
+        outages.connection.failed(at: date)
+        return measured(loss: 1, at: date)
+    }
+
+    /// - Parameter started: when the round began. Websites that do not answer take 10 seconds to fail.
+    mutating func websites(_ checks: IPWebsiteChecks, started: Date, at date: Date) -> Output {
+        guard isMeasuring else { return Output() }
+        if checks.status(for: .ipv4) == .reachable || checks.status(for: .ipv6) == .reachable {
+            outages.websiteLoaded(at: date)
+        } else if checks.status(for: .ipv4) == .unreachable {
+            outages.websites.failed(at: started)
+        }
+        return Output()
+    }
+
+    // MARK: Update
+
+    /// Call this with every tick, also while alerts are turned off. The reports must be the ones
+    /// that the menu shows, calculated for this moment.
+    mutating func update(identity: Identity, internet: HealthReport?, router: HealthReport?, loginPage: Bool?,
+                         allowed: Set<BeaconAlert.Kind>, at date: Date) -> Output {
+        isOffline = identity.type == NetType.offline
+        guard testStarted == nil else { return measured(at: date) }
+        let watched = date.addingTimeInterval(-tested)
+        var reading = wifi
+        reading?.at.addTimeInterval(-tested)
+        let found = tracker.update(DiagnosisInput(identity: identity, wifi: reading, router: router,
+                                                  internet: internet, loginPage: loginPage), at: watched)
+        diagnosis = found
+        let alerts = policy.update(diagnosis: found, internet: internet, wifi: wifi, wifiInUse: identity.usesWiFi(wifi),
+                                   allowed: allowed, at: watched)
+        guard !policy.isAsleep else { return Output(alerts: alerts) }
+
+        // Its name may have become known only now.
+        if !isOffline { network = identity }
+        let works = policy.internetWorks
+        let events = outages.update(works: works, isOffline: isOffline, location: found.location,
+                                    radioReadAt: wifi?.at, at: date)
+        var output: Output
+        if !isOffline {
+            output = measured(health: works == false ? 0 : internet.map { Double($0.score) }, at: date)
+        } else if works == false, outages.isOpen {
+            output = measured(loss: 1, health: 0, at: date)
+        } else {
+            // Wi-Fi is switched off, or that is not certain yet.
+            output = measured(at: date)
+        }
+        output.events = events
+        output.alerts = alerts
+        return output
+    }
+
+    private mutating func measured(latencyMs: Double? = nil, loss: Double? = nil, health: Double? = nil, at date: Date) -> Output {
+        Output(points: history.add(latencyMs: latencyMs, loss: loss, health: health, at: date).map { [$0] } ?? [])
+    }
+
+    // MARK: Interruptions
+
+    /// The link was lost, came back or belongs to another network now.
+    mutating func networkChanged(to identity: Identity, at date: Date) -> Output {
+        answered = []
+        lastReply = nil
+        policy.settle(after: .networkChange)
+        isOffline = identity.type == NetType.offline
+        guard !isOffline else {
+            outages.linkLost(at: date)
+            return Output()
+        }
+        defer { network = identity }
+        // The first network after launch and the return to the last one are not a change.
+        guard let network, !identity.sameNetwork(as: network) else { return Output() }
+        outages.movedToAnotherNetwork()
+        return Output(events: [.networkChanged(at: date, name: identity.networkName)])
+    }
+
+    /// Nothing is measured from the start of a speed test to its end. What was found before stays.
+    mutating func speedTest(isRunning: Bool, at date: Date) {
+        if let testStarted, !isRunning { tested += max(0, date.timeIntervalSince(testStarted)) }
+        testStarted = isRunning ? testStarted ?? date : nil
+    }
+
+    /// The last call before sleep.
+    mutating func sleep() -> Output {
+        policy.settle(after: .sleep)
+        return finish()
+    }
+
+    mutating func wake() {
+        policy.settle(after: .wake)
+        answered = []
+        lastReply = nil
+        outages.wake()
+    }
+
+    /// The last call before the app quits.
+    mutating func finish() -> Output {
+        Output(points: history.finish().map { [$0] } ?? [])
+    }
+}
+
+// MARK: - Outages
+
+/// Dates the outages of the history. An outage is confirmed later than it began and its end is
+/// noticed later too, so this keeps the times of everything that failed or worked.
+struct OutageLog {
+    /// One kind of check. Pings need only an address, websites also need their names looked up. So
+    /// websites can fail alone, and an answered ping says nothing about them.
+    struct Checks {
+        /// The first failure after the last success.
+        private(set) var failingSince: Date?
+        private(set) var lastFailure: Date?
+        /// The first success after the last failure.
+        private(set) var backAt: Date?
+        private var lastSuccess: Date?
+
+        mutating func worked(at date: Date) {
+            if failingSince != nil { backAt = date }
+            failingSince = nil
+            lastSuccess = max(lastSuccess ?? date, date)
+        }
+
+        /// A failure that began before the last success is older news.
+        mutating func failed(at date: Date) {
+            guard lastSuccess.map({ date > $0 }) ?? true else { return }
+            failingSince = min(failingSince ?? date, date)
+            lastFailure = max(lastFailure ?? date, date)
+            backAt = nil
+        }
+
+        /// Failures up to this time belong to something that is over.
+        mutating func forget(until date: Date) {
+            failingSince = lastFailure.flatMap { $0 > date ? $0 : nil }
+            lastSuccess = max(lastSuccess ?? date, date)
+        }
+    }
+
+    private enum Link {
+        case present
+        /// It is not known yet whether this is an outage.
+        case lost(Date)
+        /// Wi-Fi was switched off, or there was no network before.
+        case absent
+    }
+
+    var connection = Checks(), websites = Checks()
+    private var link = Link.present
+    /// Start of the outage that is going on.
+    private var start: Date?
+    /// A website has loaded since launch or wake. Who was never online has not lost anything.
+    private var wasOnline = false
+    private let config: ConnectionWatchConfig
+
+    var isOpen: Bool { start != nil }
+
+    init(config: ConnectionWatchConfig = Configuration.connectionWatch) { self.config = config }
+
+    /// This also ends a series of lost pings: some networks begin to block them.
+    mutating func websiteLoaded(at date: Date) {
+        wasOnline = true
+        websites.worked(at: date)
+        connection.forget(until: date)
+    }
+
+    mutating func linkLost(at date: Date) {
+        if case .present = link { link = .lost(date) }
+    }
+
+    mutating func movedToAnotherNetwork() { link = .present }
+
+    /// What failed before the sleep is no sign of an outage now. One that is open stays open until
+    /// the internet works again.
+    mutating func wake() {
+        wasOnline = false
+        guard !isOpen else { return }
+        self = OutageLog(config: config)
+    }
+
+    /// - Parameters:
+    ///   - works: the answer of the rule that the alerts follow, see `AlertPolicy.internetWorks`.
+    ///   - radioReadAt: time of the newest Wi-Fi reading that this answer is based on.
+    mutating func update(works: Bool?, isOffline: Bool, location: FaultLocation, radioReadAt: Date?, at date: Date) -> [HistoryEvent] {
+        if isOffline { linkLost(at: date) }
+        switch link {
+        case .lost(let lostAt) where !isOffline:
+            // Back on the same network. Short outages count too.
+            link = .present
+            return open(at: lostAt, lostLink: true, .offline)
+        case .lost(let lostAt) where works == false && location == .offline:
+            // An older reading may not show yet that the radio was switched off.
+            guard date.timeIntervalSince(lostAt) >= config.linkLossHold, radioReadAt.map({ $0 > lostAt }) ?? true else { return [] }
+            return open(at: lostAt, lostLink: true, location)
+        case .lost where works == nil && location == .offline:
+            link = .absent
+            return []
+        case .absent where !isOffline:
+            link = .present
+        case .present, .lost, .absent:
+            break
+        }
+        // The radio may have been read before the link came back. Then nothing is known yet.
+        guard !isOffline, location != .offline, let works else { return [] }
+        return works ? close(at: date) : open(at: date, lostLink: false, location)
+    }
+
+    private mutating func open(at date: Date, lostLink: Bool, _ location: FaultLocation) -> [HistoryEvent] {
+        // Without a link nothing works, so the first success of any kind is the end of it.
+        if lostLink { connection.failed(at: date); websites.failed(at: date) }
+        guard wasOnline, !isOpen else { return [] }
+        let first = [connection.failingSince, websites.failingSince].compactMap { $0 }.min() ?? date
+        start = first
+        return [.outageStarted(at: first, location: location)]
+    }
+
+    private mutating func close(at date: Date) -> [HistoryEvent] {
+        guard let start else { return [] }
+        // An answered ping is the end only if no website failed after it.
+        let pings = connection.backAt.flatMap { back in websites.lastFailure.map { $0 < back } ?? true ? back : nil }
+        let end = [pings, websites.backAt].compactMap { $0 }.filter { $0 >= start }.min() ?? date
+        self.start = nil
+        connection.forget(until: end)
+        websites.forget(until: end)
+        return [.outageEnded(at: end)]
+    }
+}

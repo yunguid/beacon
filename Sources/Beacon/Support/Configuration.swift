@@ -21,7 +21,7 @@ enum Configuration {
 // MARK: - Monitoring
 
 struct MonitoringConfig {
-    /// Minimum spacing between starts of router, WAN and active fallback probes.
+    /// Spacing of router, WAN and fallback probes at full speed. `ActivityConfig` can make it longer.
     var probeInterval: TimeInterval = 3
     /// Maximum age of an RTT reading eligible for the menu-bar latency.
     var latencyStaleAfter: TimeInterval = 60
@@ -57,13 +57,15 @@ struct MonitoringConfig {
     var pingHelperMinTimeout: TimeInterval = 3
     /// Healthy probe cycles between website and captive checks in the batch scheduler.
     var websiteCheckEvery = 5
-    /// Spacing of website and captive checks while live monitoring is healthy.
+    /// Spacing of website and captive checks while live monitoring is healthy. Rounded up to a
+    /// whole number of rounds when probes are slower.
     var healthyWebsiteInterval: TimeInterval { probeInterval * Double(websiteCheckEvery) }
-    /// How long a WAN failure or captive portal keeps website checks at the fast cadence.
+    /// How long one sign of trouble keeps probing at full speed. See `TroubleConfig`.
     var troubleProbeDuration: TimeInterval = 15
     /// How long a successful WAN ping takes precedence over fallback and outage evidence.
     var wanFreshFor: TimeInterval = 10
-    /// Maximum age of gateway RTT used to identify local-path WAN echo replies.
+    /// Maximum age of gateway RTT used to identify local-path WAN echo replies. Slower probing
+    /// adds the extra wait.
     var gatewayFreshFor: TimeInterval = 10
     /// Maximum age of website and captive-portal evidence used to confirm an outage.
     var websiteFreshFor: TimeInterval = 30
@@ -84,7 +86,8 @@ struct MonitoringConfig {
     /// A promoted protocol rolls back after two consecutive failures during this period.
     var localProbationInterval: TimeInterval = 15
     var localProbationFailureLimit = 2
-    /// How long a latency, jitter, loss or web-access warning stays visible.
+    /// How long a latency, jitter, loss or web-access warning stays visible. Slower probing adds
+    /// the extra wait.
     var recentTroubleDuration: TimeInterval = 10
     /// Minimum fractional health penalty that triggers a latency or jitter warning (0.05 = 5%).
     var recentTroublePenalty = 0.05
@@ -93,22 +96,22 @@ struct MonitoringConfig {
     /// Minimum reconnect count in that window before showing the menu warning.
     var reconnectWarningCount = 3
 
-    /// Spacing of physical-interface byte-counter reads; also drives the main monitoring tick.
+    /// Time between two readings of the byte counters while the menu is open. `ActivityConfig` can
+    /// make it longer.
     var bandwidthSampleInterval: TimeInterval = 1
     /// How often accumulated throughput samples are averaged into the display.
     var bandwidthDisplayInterval: TimeInterval = 5
-    /// Longer gaps rebase counters instead of treating the gap as live throughput.
+    /// A longer gap counts as sleep, unless three planned readings take longer.
     var bandwidthMaxSampleInterval: TimeInterval = 5
     /// Shorter samples contribute to averages but cannot establish throughput peaks.
     var bandwidthMinPeakInterval: TimeInterval = 0.75
     /// Interval between nettop snapshots used to rank apps and count packet traffic.
+    /// `AppSamplingConfig` has the shorter first one.
     var appSampleInterval: TimeInterval = 10
     /// Extra time allowed for nettop startup and completion beyond its sampling interval.
     var appSampleAllowance: TimeInterval = 5
     /// Maximum runtime of one nettop collection command.
     var appCommandTimeout: TimeInterval { appSampleInterval + appSampleAllowance }
-    /// Longest elapsed collection interval accepted as a valid app-traffic sample.
-    var appMaxSampleSeconds: TimeInterval { appCommandTimeout }
     /// Maximum age for presenting app traffic and connection counts as current.
     var appFreshFor: TimeInterval { appCommandTimeout }
     /// Maximum age of the last app ranking retained through sampler failures or restarts.
@@ -295,8 +298,9 @@ struct ReliabilityConfig {
     var minUptime: TimeInterval = 30 * 60
     /// Spacing of background resource and main-thread responsiveness checks.
     var watchdogInterval: TimeInterval = 60
-    /// Scheduling tolerance allowed for the watchdog timer to reduce wakeups.
-    var watchdogLeeway: TimeInterval = 5
+    /// How late the watchdog may run, so that it can join another wake. Only a gap of two whole
+    /// intervals counts as sleep, so this much delay is harmless.
+    var watchdogLeeway: TimeInterval = 30
     /// Process deadline for opening a replacement app instance during watchdog recovery.
     var relaunchTimeout: TimeInterval = 15
     /// Time allowed for normal app termination before forcing exit after a successful relaunch.

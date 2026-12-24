@@ -4,7 +4,7 @@ import Testing
 
 /// Runs the real scheduler, router session, health trackers and wake schedule on a simulated clock
 /// and network, connected the way the app connects them. Hours of probing take milliseconds.
-private final class ProbeSimulation {
+final class ProbeSimulation {
     enum Answer { case works, silent, refused }
     /// What the network does at one moment.
     struct Network {
@@ -41,6 +41,10 @@ private final class ProbeSimulation {
     private(set) var probeWakes: [TimeInterval] = []
     /// Called after every wake and every result.
     var observe: (ProbeSimulation) -> Void = { _ in }
+    /// Called after the health trackers got a result, and after the probes of a wake.
+    var received: (LiveProbes.Event) -> Void = { _ in }
+    var woke: (Set<WakeJob>) -> Void = { _ in }
+    var paused = false
     /// Ends `run` early, once a test has seen what it waits for.
     var stopped = false
 
@@ -152,7 +156,20 @@ private final class ProbeSimulation {
         case .fallback(_, let ms):
             health.recordFallback(ms, at: now)
         }
+        received(event)
     }
+
+    var websitesStarted: TimeInterval? { probes.websitesStarted }
+
+    /// What the app does after a change of network and after sleep.
+    func restart() {
+        epoch += 1
+        health.reset(); health.settle(at: now)
+        localHealth.reset(); localHealth.settle(at: now)
+    }
+
+    /// Time in which nothing runs.
+    func sleep(until end: TimeInterval) { now = end }
 
     func run(until end: TimeInterval) {
         let identity = Identity(iface: offline ? nil : "en0", type: offline ? NetType.offline : NetType.wifi, network: nil,
@@ -170,9 +187,11 @@ private final class ProbeSimulation {
                 guard wake <= end else { break }
                 now = wake
                 wakes.append(now)
-                if schedule.wake(at: now).contains(.probe) { probeWakes.append(now) }
+                let jobs = schedule.wake(at: now)
+                if jobs.contains(.probe) { probeWakes.append(now) }
                 lastResult = nil
-                probes.poll(identity: identity, epoch: epoch, paused: false, interval: activity[level].probe, now: now)
+                probes.poll(identity: identity, epoch: epoch, paused: paused, interval: activity[level].probe, now: now)
+                woke(jobs)
             }
             observe(self)
         }

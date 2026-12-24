@@ -35,8 +35,8 @@ struct HistoryWindowConfig: Equatable, Sendable {
     }
 
     var hour = Reading(length: 3600, maxPoints: 240, refresh: 30)
-    var day = Reading(length: 86_400, maxPoints: 288, refresh: 120)
-    var week = Reading(length: 604_800, maxPoints: 336, refresh: 600)
+    var day = Reading(length: 86_400, maxPoints: 400, refresh: 120)
+    var week = Reading(length: 604_800, maxPoints: 500, refresh: 600)
     /// A failed read is tried again after this long, even if the range refreshes less often.
     var retryAfter: TimeInterval = 30
     /// A line breaks where more than this share of a usual bucket is missing.
