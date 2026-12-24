@@ -387,11 +387,13 @@ A history point covers 15 seconds. It holds averages of signal, noise, link rate
 - Each ping result is one measurement: a latency for a reply, and a loss of 0 or 1. A target that has not answered since the Mac joined this network does not count, because the network may block pings.
 - If only the HTTPS fallback answers, it gives the latency and no loss. If it then fails, loss is 1.
 - Health is the score without smoothing. It is empty during calibration and 0 during a confirmed outage. If the link is lost, loss is then 1.
-- No probe counts during calibration or a speed test, or while Wi-Fi is off. What was not measured is not stored, and the chart shows a gap.
+- During a speed test only the Wi-Fi values count. What was not measured is not stored, and the chart shows a gap.
 
 ### What counts as an outage
 
-An outage starts at the first failure after the last success, although Beacon confirms it later. The failure can be a ping, a website check, the HTTPS fallback or the loss of the link. If names do not resolve, pings still answer. Then the first failed website check counts. The outage ends at the first success after the last failure. If the Mac sleeps during an outage, the outage stays open until the internet works again.
+An outage starts at the first failure after the last success, although Beacon confirms it later. The failure can be a ping, a website check, the HTTPS fallback or the loss of the link. A failed ping or website check counts from the moment it began. If names do not resolve, pings still answer. Then the first failed website check counts.
+
+The outage ends at the first success after the last failure. If the Mac sleeps during an outage, the outage stays open until the internet works again.
 
 Short outages count too, whether or not there was a notification. These are not outages:
 
