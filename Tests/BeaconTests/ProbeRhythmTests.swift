@@ -17,6 +17,8 @@ final class ProbeSimulation {
         var pingMs = 20.0
         /// Hosts whose ping is lost now although the others answer.
         var lostHosts: Set<String> = []
+        /// Without this, IPv6 has no route. With it, IPv6 works and IPv4 has none.
+        var onlyIPv6 = false
     }
 
     let network: (TimeInterval) -> Network
@@ -72,7 +74,7 @@ final class ProbeSimulation {
         let config = Configuration.monitoring
         let transport = LiveProbes.Transport(ping: { [unowned self] host, timeoutMs in
             let network = network(now)
-            guard network.pings != .refused else { return .lost }
+            guard network.pings != .refused, network.onlyIPv6 == host.contains(":") else { return .lost }
             guard network.pings == .works, !network.lostHosts.contains(host) else {
                 takes(Double(timeoutMs) / 1000); return .lost
             }
@@ -80,7 +82,7 @@ final class ProbeSimulation {
             return .reply(.init(ms: network.pingMs, hops: 12))
         }, website: { [unowned self] _, family in
             let network = network(now)
-            guard family == .ipv4 else { return .init(outcome: .failed(Latency.noIPv6RouteReason), seconds: 0) }
+            guard family == (network.onlyIPv6 ? .ipv6 : .ipv4) else { return .init(outcome: .failed(Latency.noIPv6RouteReason), seconds: 0) }
             guard network.namesResolve else { return .init(outcome: .failed("unresolved"), seconds: 0, unresolved: true) }
             switch network.websites {
             case .works: takes(0.2); return .init(outcome: .ok, seconds: 0.2)
@@ -95,9 +97,11 @@ final class ProbeSimulation {
             guard network.websites == .silent else { return network.portal }
             takes(config.captiveTimeout)
             return .unknown
-        }, fallback: { [unowned self] _ in
+        }, fallback: { [unowned self] family in
             fallbacks.append(now)
-            switch network(now).https {
+            let network = network(now)
+            guard network.onlyIPv6 == (family == .ipv6) else { return nil }
+            switch network.https {
             case .works: takes(0.1); return 60
             case .refused: return nil
             case .silent: takes(config.httpTimeout); return nil
@@ -630,6 +634,33 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(withoutWarning.isEmpty)
     }
 
+    /// Some networks block only Apple's check page, and some have only IPv6. Both work well.
+    @Test(arguments: [false, true], [false, true]) func aNetworkThatOnlyLacksOneThingIsProbedSlowly(onlyIPv6: Bool, onBattery: Bool) throws {
+        let simulation = ProbeSimulation(onBattery: onBattery) { _ in
+            var network = Network()
+            if onlyIPv6 { network.onlyIPv6 = true } else { network.portal = .portal }
+            return network
+        }
+        var limited: Set<Bool> = []
+        simulation.observe = { if $0.now > 30 { limited.insert($0.health.report(now: $0.now)?.ipv4Unavailable ?? false) } }
+        simulation.run(until: 660)
+        #expect(simulation.troubleChanges.map(\.trouble) == [true, false])
+        #expect(try #require(simulation.troubleChanges.last).at < 90)
+        #expect(simulation.wakes.filter { $0 >= 90 }.count <= 10 * (onBattery ? 12 : 20))
+        // The menu must go on saying that IPv4 does not work.
+        #expect(limited == [onlyIPv6])
+    }
+
+    /// A real login page keeps every website from loading.
+    @Test func aLoginPageIsMeasuredAtFullSpeedForAsLongAsItLasts() throws {
+        let simulation = ProbeSimulation(onBattery: true) { now in
+            (300..<900).contains(now) ? Outage.loginPage.network(true) : Network()
+        }
+        simulation.run(until: 1200)
+        try #require(simulation.troubleChanges.map(\.trouble) == [true, false, true, false])
+        #expect(simulation.troubleChanges[2].at < 325 && simulation.troubleChanges[3].at > 900)
+    }
+
     @Test func lossOnTheWholeLinkStaysTroubleForAsLongAsItLasts() throws {
         // Two of five targets lose every second round, for five minutes.
         let simulation = ProbeSimulation(onBattery: true) { now in
@@ -682,7 +713,8 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         // Three lost pings of three rounds are loss, and not an interruption.
         #expect(!signs(lost: 3, apart: 3).present(at: 132))
         var websites = TroubleSigns()
-        websites.websites(.unreachable, at: 100); websites.websites(.reachable, at: 103)
+        websites.websites(ipv4: .unreachable, ipv6: .unreachable, at: 100)
+        websites.websites(ipv4: .reachable, ipv6: .unreachable, at: 103)
         #expect(websites.present(at: 159) && !websites.webAccessInDoubt(at: 104) && !websites.present(at: 161))
     }
 
@@ -726,20 +758,35 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
 
     @Test func unmeasuredWebsitesNeitherStartNorEndTrouble() {
         var signs = TroubleSigns()
-        signs.websites(.unknown, at: 0)
+        signs.websites(ipv4: .unknown, ipv6: .unknown, at: 0)
         #expect(!signs.present(at: 0))
-        signs.websites(.unreachable, at: 10)
-        signs.websites(.unknown, at: 20)
+        signs.websites(ipv4: .unreachable, ipv6: .unknown, at: 10)
+        signs.websites(ipv4: .unknown, ipv6: .unknown, at: 20)
         #expect(signs.webAccessInDoubt(at: 21))
         // Without new evidence the old failure expires, as it does in the health report.
         #expect(!signs.webAccessInDoubt(at: 41))
-        signs.websites(.unreachable, at: 50)
-        signs.websites(.reachable, at: 53)
+        signs.websites(ipv4: .unreachable, ipv6: .unreachable, at: 50)
+        signs.websites(ipv4: .reachable, ipv6: .unreachable, at: 53)
         #expect(!signs.webAccessInDoubt(at: 53))
-        signs.portal(.portal, at: 60)
-        signs.portal(.unknown, at: 63)
-        #expect(signs.webAccessInDoubt(at: 64))
-        signs.portal(.internet, at: 66)
-        #expect(!signs.webAccessInDoubt(at: 66))
+    }
+
+    @Test(arguments: [false, true]) func aNetworkThatOnlyLacksOneThingCountsForAMinute(onlyIPv6: Bool) {
+        var signs = TroubleSigns()
+        func check(lacks: Bool, at now: TimeInterval) {
+            if onlyIPv6 { signs.websites(ipv4: lacks ? .unreachable : .reachable, ipv6: .reachable, at: now) }
+            else { signs.portal(lacks ? .portal : .internet, at: now) }
+        }
+        for at in stride(from: 0.0, to: 300, by: 10) {
+            check(lacks: true, at: at)
+            #expect(signs.webAccessInDoubt(at: at + 1) == (at < 60) && signs.present(at: at + 1) == (at < 60), "at \(at)")
+        }
+        // It counts again after a minute without it, and for as long as nothing loads.
+        check(lacks: false, at: 300); check(lacks: true, at: 360)
+        #expect(signs.webAccessInDoubt(at: 361))
+        for at in stride(from: 370.0, to: 600, by: 10) {
+            check(lacks: true, at: at)
+            signs.websites(ipv4: .unreachable, ipv6: .unreachable, at: at)
+            #expect(signs.webAccessInDoubt(at: at + 1), "at \(at)")
+        }
     }
 }

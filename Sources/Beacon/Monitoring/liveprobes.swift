@@ -25,8 +25,10 @@ struct TroubleConfig: Sendable {
     /// This many failing at the same moment mean that nothing got through. Random loss almost never
     /// takes so many pings of one round.
     var interruptionTargets = 3
-    /// Slow replies or one failing target count as trouble for this long. After that they are how
-    /// this network is, such as a satellite link. They count again after the same time without them.
+    /// Slow replies, one failing target, a login page while websites load, or websites that load only
+    /// over IPv6 count as trouble for this long. After that they are how this network is, such as a
+    /// satellite link or one that blocks Apple's check page. They count again after the same time
+    /// without them.
     var minorSignLimit: TimeInterval = 60
 }
 
@@ -55,9 +57,9 @@ struct TroubleSigns {
     private var calibrationEnds = -TimeInterval.infinity
     private var replies: [String: (ms: Double, at: TimeInterval)] = [:]
     private var failures: [String: TimeInterval] = [:]
-    private var lost = Series(), slow = Series()
+    private var lost = Series(), slow = Series(), loginPage = Series(), onlyIPv6 = Series()
+    /// The last round in which no website loaded. A login page that is in the way does that too.
     private var websitesFailedAt = -TimeInterval.infinity
-    private var loginPageAt = -TimeInterval.infinity
     /// When nothing got through for the last time.
     private var interruptedAt = -TimeInterval.infinity
 
@@ -90,20 +92,27 @@ struct TroubleSigns {
     }
 
     /// A round that could not be measured is no sign, and does not end an earlier one either.
-    mutating func websites(_ status: InternetStatus, at now: TimeInterval) {
-        if status != .unknown { websitesFailedAt = status == .unreachable ? now : -.infinity }
-        if status == .unreachable { interruptedAt = now }
+    mutating func websites(ipv4: InternetStatus, ipv6: InternetStatus, at now: TimeInterval) {
+        guard ipv4 != .unknown else { return }
+        if ipv4 == .reachable {
+            websitesFailedAt = -.infinity
+        } else if ipv6 == .reachable {
+            websitesFailedAt = -.infinity
+            onlyIPv6.add(at: now, limit: limits.minorSignLimit)
+        } else {
+            websitesFailedAt = now; interruptedAt = now
+        }
     }
 
     mutating func portal(_ result: Latency.Captive, at now: TimeInterval) {
-        if result != .unknown { loginPageAt = result == .portal ? now : -.infinity }
+        if result == .portal { loginPage.add(at: now, limit: limits.minorSignLimit) }
     }
 
     /// Something that used to work has failed, so web access must be checked at full speed.
     func webAccessInDoubt(at now: TimeInterval) -> Bool {
         let duration = config.troubleProbeDuration
-        return now - websitesFailedAt <= config.websiteFreshFor || now - loginPageAt < duration
-            || lost.holds(at: now, for: duration, limit: limits.minorSignLimit)
+        return now - websitesFailedAt <= config.websiteFreshFor
+            || [lost, loginPage, onlyIPv6].contains { $0.holds(at: now, for: duration, limit: limits.minorSignLimit) }
             || failures.values.filter { now - $0 < duration }.count >= limits.linkFailureTargets
     }
 
@@ -252,6 +261,7 @@ final class LiveProbes {
         let healthyInterval = (config.healthyWebsiteInterval / pace).rounded(.up) * pace
         let webWorks = webHealthy && !signs.webAccessInDoubt(at: now)
         // Without pings, website checks are the first to notice an outage and stay in every round.
+        // So do those that fail over IPv4: only two failures within `websiteFreshFor` keep that in the menu.
         let pingsWork = lastWAN != nil && !needsFallback
         if websites.start(at: now, interval: (webWorks && pingsWork ? healthyInterval : pace) - slack) {
             let round = websiteRound
@@ -290,10 +300,11 @@ final class LiveProbes {
                 guard self.epoch == epoch else { return }
                 let at = self.clock(), ipv4 = checks.status(for: .ipv4)
                 self.webHealthy = ipv4 == .reachable
-                self.signs.websites(ipv4, at: at)
+                let ipv6 = checks.status(for: .ipv6)
+                self.signs.websites(ipv4: ipv4, ipv6: ipv6, at: at)
                 if ipv4 == .reachable {
                     self.selectWANFamily(.ipv4, epoch: epoch, now: at)
-                } else if ipv4 == .unreachable && checks.status(for: .ipv6) == .reachable {
+                } else if ipv4 == .unreachable && ipv6 == .reachable {
                     self.selectWANFamily(.ipv6, epoch: epoch, now: at)
                 }
                 self.receive?(epoch, .websites(checks))
