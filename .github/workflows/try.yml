@@ -316,3 +316,18 @@ jobs:
       - run: make app ARCHS=$(uname -m)
       - run: make launch-check ARCHS=$(uname -m)
         timeout-minutes: 5
+  profile:
+    if: contains(github.event.head_commit.message, '[profile]')
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [app, tests]
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: if [ ${{ matrix.what }} = app ]; then make app ARCHS=$(uname -m); else swift build --build-tests; fi
+      - run: bash try/profile.sh ${{ matrix.what }}
+        timeout-minutes: 20
