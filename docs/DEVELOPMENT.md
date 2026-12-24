@@ -9,6 +9,8 @@
 
 You need macOS 14 or later, Python 3 for the build scripts, and the Xcode Command Line Tools (`xcode-select --install`). The full Xcode app is not needed. The tests use Swift Testing, which comes with Swift 6 or later.
 
+In the SDK of macOS 27, some parts of SwiftUI are macros that only Xcode can expand, for example `@State`. Do not use them. GitHub builds the app with the Command Line Tools alone, so such a macro fails there.
+
 ```bash
 git clone https://github.com/yunguid/beacon.git
 cd beacon

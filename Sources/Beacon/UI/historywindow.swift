@@ -190,17 +190,19 @@ private struct HistoryCharts: View {
     let model: HistoryModel
     let height: CGFloat
     /// A place on the time axis from 0 to 1. A time would leave the pointer at every refresh.
-    @State private var pointer: Double?
+    /// This is what `@State` stands for. In the SDK of macOS 27 `@State` is a macro, and the
+    /// Command Line Tools have no plugin for it.
+    fileprivate var pointer = State<Double?>(initialValue: nil)
 
     var body: some View {
-        let readout = pointer.map { model.readout(at: $0) }
+        let readout = pointer.wrappedValue.map { model.readout(at: $0) }
         VStack(spacing: 14) {
             ForEach(model.metrics) { metric in
                 HistoryChart(model: model, metric: metric, readout: readout, height: height)
             }
             HistoryTimes(model: model)
         }
-        .overlay { HistoryPointer(place: $pointer) }
+        .overlay { HistoryPointer(place: pointer.projectedValue) }
     }
 }
 
