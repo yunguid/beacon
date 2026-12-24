@@ -366,6 +366,26 @@ import Testing
         #expect(health.report(now: 18)?.dnsFailing != true)
     }
 
+    /// A lookup is sent again, so it gets through while few packets are lost.
+    @Test func unresolvedNamesAreDiagnosedAsDNSOnlyWhileFewPingsGetLost() throws {
+        func report(lostRounds: Set<Int>) throws -> HealthReport {
+            var health = LiveHealthTracker()
+            for round in 0..<10 {
+                let at = Double(round) * 3
+                for slot in 0..<4 { health.recordTarget(slot: slot, verdict: lostRounds.contains(round) ? .noReply : .wan(20), started: at, at: at) }
+            }
+            health.recordIPWeb(unresolvedChecks(), at: 18)
+            health.recordIPWeb(unresolvedChecks(), at: 24)
+            return try #require(health.report(now: 28))
+        }
+        let limit = Configuration.monitoring.lookupLoss
+        let few = try report(lostRounds: [4]), many = try report(lostRounds: [4, 5])
+        #expect(few.loss > Configuration.faultFinder.loss && few.loss < limit && few.ipv4Unavailable)
+        #expect(few.dnsFailing)
+        #expect(many.loss > limit && many.ipv4Unavailable)
+        #expect(!many.dnsFailing)
+    }
+
     @Test func ipv6WebsiteCheckWithoutARouteFailsWithoutRunningCurl() {
         var checks = IPWebsiteChecks()
         for site in Latency.InternetSite.allCases {

@@ -216,10 +216,11 @@ Beacon names DNS as the fault if all of these are true:
 - Every IPv4 check failed because the name of the site was not found.
 - No IPv6 check got as far as connecting.
 - A ping that was sent within the last ten seconds, and after the lookups began to fail, was answered.
+- The pings lose less than 10%. A lookup is sent again after some seconds, so a few lost packets cannot make all of them fail.
 
 A DNS server that never answers looks at first like a slow website. So if a check runs out of time before it has a connection, Beacon asks for the name once more, for at most one second. No answer means that the name was not found.
 
-The row then says **DNS not resolving names; pings still answer**. Before the failure is confirmed, it says **DNS lookups failed · rechecking**. The score is the same as for any other failure, because websites still do not load. Without an answered ping it is an ordinary outage.
+The row then says **DNS not resolving names; pings still answer**. Before the failure is confirmed, it says **DNS lookups failed · rechecking**. The score is the same as for any other failure, because websites still do not load. With more loss, or without an answered ping, it is an ordinary outage.
 
 ### The score
 
@@ -322,7 +323,7 @@ The first row that fits gives the answer. “Unknown” means that Beacon names 
 | A login page, and nothing behind it answers | Login page |
 | No report about the internet yet | Unknown |
 | Websites load over IPv6 and not over IPv4 | Internet |
-| No website loads, names are not found, and pings lose less than 10% | DNS |
+| No website loads, names are not found, and [few pings get lost](#when-no-website-loads) | DNS |
 | No website loads, and the router loses less than 3%, or pings still come back | Internet |
 | No website loads, and the router cannot be used as evidence or loses less than half | Unknown |
 | The latest website check failed, and no other check confirms it | Unknown |
@@ -549,7 +550,7 @@ Beacon first has to confirm an outage, which takes [at most about 40 seconds](#h
 
 An outage is over when the internet has worked for 20 seconds. This is longer than one round of website checks. In a shorter time, answered pings could look like a recovery while no website opens.
 
-The length of an outage runs from its first to its last sign. If Beacon did not see all of it, for example because the Mac slept, the text says “at least” and the length is rounded down. Only an outage that was announced gets a **Back online**.
+The length of an outage runs from its first failed check to its last sign, as in the history. If Beacon did not see all of it, for example because the Mac slept, the text says “at least” and the length is rounded down. Only an outage that was announced gets a **Back online**.
 
 ### Repeated drops
 

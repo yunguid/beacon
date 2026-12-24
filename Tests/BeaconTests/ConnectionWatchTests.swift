@@ -261,6 +261,19 @@ private let start: TimeInterval = 4 * minute
         #expect(day.places.map(\.place) == [.none, .internet, .none])
     }
 
+    @Test(arguments: [75.0, 165], [false, true]) func theNotificationHasTheLengthInTheHistory(length: TimeInterval, onBattery: Bool) throws {
+        let day = Day(onBattery: onBattery)
+        day.play(until: start)
+        day.network = Day.dead
+        day.play(until: start + length)
+        day.network = .init()
+        day.play(until: start + length + 60)
+        let outage = try #require(day.outages.first), end = try #require(outage.end)
+        let minutes = Int(((end - outage.start) / 60).rounded())
+        #expect(day.alertKinds == [.outage, .recovery] && minutes > 0)
+        #expect(day.alerts.last?.alert.body == "The internet works again. It was down for about \(minutes) minute\(minutes == 1 ? "" : "s").")
+    }
+
     @Test func aShortOutageCountsWithoutAnAlert() throws {
         let day = Day()
         day.play(until: start)

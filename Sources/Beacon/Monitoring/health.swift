@@ -53,7 +53,7 @@ struct HealthReport: Equatable {
     /// Two complete IPv4 website rounds failed; IPv6 success cannot mask this critical failure.
     var ipv4Unavailable: Bool = false
     var ipv6Reachable: Bool = false
-    /// Website names are not resolving while pings to addresses still answer.
+    /// Website names are not resolving while pings to addresses still answer and few get lost.
     var dnsFailing: Bool = false
     /// Sources contributing to the displayed RTT, including a smoothed source transition.
     var latencySources: Set<LatencySource> = []

@@ -80,7 +80,7 @@ extension AppDelegate: NSMenuDelegate {
 
     func updateRows() {
         updateSpeedTestRow()
-        speedActionItem?.title = speedActionTitle()
+        updateSpeedAction()
         speedActionItem?.toolTip = speedBudgetDescription()
         let radio = wifiMonitor.latest
         wifiItem?.isHidden = radio?.state == .noAdapter

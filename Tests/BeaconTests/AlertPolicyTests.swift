@@ -41,6 +41,8 @@ private struct Timeline {
     var allowed = Set(BeaconAlert.Kind.allCases)
     /// How far the clock of the Mac is wrong.
     var clockError: TimeInterval = 0
+    /// Time since the first failed check.
+    var failingFor: TimeInterval = 0
     private(set) var time: TimeInterval = 0
     private(set) var alerts: [(at: TimeInterval, alert: BeaconAlert)] = []
 
@@ -54,8 +56,8 @@ private struct Timeline {
         let end = time + duration
         while time < end {
             let sent = policy.update(diagnosis: Diagnosis(location: scene.location, summary: "Row: \(scene.location)"), internet: scene.internet,
-                                     wifi: scene.wifi, wifiInUse: scene.wifiInUse, hasNetwork: scene.hasNetwork, allowed: allowed,
-                                     at: Scene.start.addingTimeInterval(time + clockError))
+                                     wifi: scene.wifi, wifiInUse: scene.wifiInUse, hasNetwork: scene.hasNetwork, failingFor: failingFor,
+                                     allowed: allowed, at: Scene.start.addingTimeInterval(time + clockError))
             alerts += sent.map { (time, $0) }
             time += every
         }
@@ -197,6 +199,26 @@ private let hour: TimeInterval = 3600
         #expect(day.log == ["0:01:15 outage", "0:08:45 recovery"])
         // From the first to the last sign of it: 7:24, with the short moments in between.
         #expect(day.lastText == "The internet works again. It was down for about 7 minutes.")
+    }
+
+    @Test func theLengthBeginsWithTheFirstFailedCheck() {
+        var day = Timeline()
+        // The health tracker needs this time to confirm the outage.
+        day.failingFor = 25
+        day.play(.good, for: minute)
+        day.play(.dead(), for: 45)
+        day.play(.good, for: hour)
+        #expect(day.log == ["0:01:15 outage", "0:02:05 recovery"])
+        #expect(day.lastText == "The internet works again. It was down for about 1 minute.")
+
+        // A failure from before the sleep says nothing about the night.
+        day.settle(after: .sleep)
+        day.skip(8 * hour)
+        day.settle(after: .wake)
+        day.failingFor = 8 * hour
+        day.play(.dead(), for: 10 * minute)
+        day.play(.good, for: minute)
+        #expect(day.lastText == "The internet works again. It was down for at least 9 minutes.")
     }
 
     @Test func networkThatBlocksPingsCanRecover() {

@@ -325,7 +325,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self, lowData != self.pathIsLowData else { return }
                 self.pathIsLowData = lowData
-                if !self.speedTestRunning { self.speedActionItem?.title = self.speedActionTitle() }
+                self.updateSpeedAction()
             }
             let ifaces = path.availableInterfaces.map { "\($0.name):\($0.type)" }.joined(separator: ",")
             let summary = "\(path.status) [\(ifaces)]" + (path.isExpensive ? " expensive" : "")
@@ -463,7 +463,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             probeStats = ProbeStatsWindow(at: now)
             health.settle(at: now); localHealth.settle(at: now)
             startAppBandwidth()
-            speedActionItem?.isEnabled = true
+            updateSpeedAction()
             DiagLog.shared.info("network", "initial identity iface=\(new.iface ?? "-") type=\(new.type) router=\(new.router ?? "-")")
             keep(watch.networkChanged(to: new, at: Date()))
             pollProbes()
