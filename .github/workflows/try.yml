@@ -298,3 +298,21 @@ jobs:
       - run: swiftc -O try/ui.swift -o /tmp/ui
       - run: bash try/loctest.sh
         timeout-minutes: 12
+  final:
+    if: contains(github.event.head_commit.message, '[final]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make test SWIFT_TEST_FLAGS=--no-parallel
+        timeout-minutes: 15
+      - run: make test-build
+      - run: make app ARCHS=$(uname -m)
+      - run: make launch-check ARCHS=$(uname -m)
+        timeout-minutes: 5
