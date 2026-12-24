@@ -6,6 +6,8 @@ extension AppDelegate: NSMenuDelegate {
     func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.delegate = self
+        // Otherwise AppKit enables every item that has an action.
+        menu.autoenablesItems = false
         func row(_ readout: MenuReadout) -> MenuReadoutItem {
             let row = MenuReadoutItem(readout: readout)
             menu.addItem(row)
@@ -43,7 +45,6 @@ extension AppDelegate: NSMenuDelegate {
         diagnostics.submenu = diagnosticsMenu; menu.addItem(diagnostics)
 
         let optionsMenu = NSMenu()
-        // Otherwise AppKit enables every item that has an action.
         optionsMenu.autoenablesItems = false
         command("Show throughput in menu bar", #selector(toggleThroughput), in: optionsMenu).state = showThroughput ? .on : .off
         command("Show notifications", #selector(toggleAlerts), in: optionsMenu).state = alertSettings.alerts ? .on : .off

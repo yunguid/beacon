@@ -58,4 +58,12 @@ import Testing
         app.wake([.tick], counters: Counters(), at: start + 3600)
         #expect(app.heartbeats == [0])
     }
+
+    // MARK: Menu
+
+    @Test func theSpeedTestCannotStartBeforeTheFirstNetworkIsKnown() {
+        let app = AppDelegate(), menu = app.makeMenu()
+        menu.update() // As AppKit does each time the menu opens.
+        #expect(app.speedActionItem?.isEnabled == false)
+    }
 }
