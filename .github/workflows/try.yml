@@ -252,3 +252,20 @@ jobs:
       - run: swiftc -O try/ui.swift -o /tmp/ui
       - run: bash try/about2.sh
         timeout-minutes: 9
+  about3:
+    if: contains(github.event.head_commit.message, '[about3]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash try/pretend.sh && bash try/trace.sh
+      - run: make app ARCHS=$(uname -m)
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/about3.sh
+        timeout-minutes: 9
