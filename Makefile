@@ -11,6 +11,7 @@ ARCHS ?= arm64 x86_64
 NOTARY_PROFILE ?= beacon-notary
 
 PLIST := Resources/Info.plist
+ENTITLEMENTS := Resources/Beacon.entitlements
 VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $(PLIST))
 BUILD := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' $(PLIST))
 DIST_DIR := dist
@@ -111,11 +112,12 @@ $(BUNDLE_PLIST): $(PLIST) scripts/run-if-stale.py FORCE
 $(BUNDLE_ICON): $(ICON) scripts/run-if-stale.py FORCE
 	@$(RUN_IF_STALE) sh -ec 'mkdir -p $(@D); cp $< $@'
 
-$(BUNDLE_SIGNATURE): $(BUNDLE_BINARY) $(BUNDLE_PLIST) $(BUNDLE_ICON) build/sign-identity Makefile scripts/run-if-stale.py FORCE
+# With the hardened runtime, macOS refuses Location without asking unless the entitlement is there.
+$(BUNDLE_SIGNATURE): $(BUNDLE_BINARY) $(BUNDLE_PLIST) $(BUNDLE_ICON) $(ENTITLEMENTS) build/sign-identity Makefile scripts/run-if-stale.py FORCE
 	@$(RUN_IF_STALE) sh -ec 'if [ "$(SIGN_ID)" = "-" ]; then \
-		codesign --force --sign - Beacon.app; \
+		codesign --force --entitlements $(ENTITLEMENTS) --sign - Beacon.app; \
 	else \
-		codesign --force --options runtime --timestamp --sign "$(SIGN_ID)" Beacon.app; \
+		codesign --force --options runtime --timestamp --entitlements $(ENTITLEMENTS) --sign "$(SIGN_ID)" Beacon.app; \
 	fi; touch $@'
 
 app: $(BUNDLE_SIGNATURE)
