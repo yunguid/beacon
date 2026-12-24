@@ -14,6 +14,8 @@ enum Configuration {
     static let reliability = ReliabilityConfig()
     /// Background work allowed while the menu is open, in trouble, idle or on battery.
     static let activity = ActivityConfig()
+    /// Limits for rating a Wi-Fi signal.
+    static let signal = SignalQualityConfig()
 }
 
 // MARK: - Monitoring

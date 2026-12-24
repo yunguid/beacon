@@ -18,7 +18,7 @@ struct Diagnosis: Codable, Equatable, Sendable {
 struct DiagnosisInput: Equatable {
     /// A `NetType` value.
     var connectionType: String
-    var wifi: WiFiSample? = nil
+    var wifi: WiFiReading? = nil
     var router: HealthReport? = nil
     var internet: HealthReport? = nil
     var loginPage: Bool? = nil

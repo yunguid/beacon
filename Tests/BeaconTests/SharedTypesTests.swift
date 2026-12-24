@@ -12,6 +12,15 @@ import Testing
         #expect(sample.snr == nil)
     }
 
+    @Test func noiseLowersTheRatingAndNeverRaisesIt() {
+        #expect(SignalQuality.rate(rssi: -50, noise: -92) == .excellent)
+        #expect(SignalQuality.rate(rssi: -60, noise: nil) == .good)
+        #expect(SignalQuality.rate(rssi: -50, noise: -62) == .weak)
+        #expect(SignalQuality.rate(rssi: -80, noise: -120) == .weak)
+        #expect(SignalQuality.rate(rssi: nil, noise: -92) == nil)
+        #expect(SignalQuality.weak < .fair && SignalQuality.good < .excellent)
+    }
+
     @Test func troubleOverridesBatterySaving() {
         #expect(ActivityLevel.current(menuOpen: false, trouble: true, onBattery: true) == .trouble)
         #expect(ActivityLevel.current(menuOpen: false, trouble: false, onBattery: true) == .onBattery)

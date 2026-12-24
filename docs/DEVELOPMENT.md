@@ -91,7 +91,7 @@ See [Architecture](ARCHITECTURE.md) for component responsibilities and deliberat
 
 ## Configuration
 
-Product tuning lives in one file, [`Support/Configuration.swift`](../Sources/Beacon/Support/Configuration.swift), with six typed sections:
+Product tuning lives in one file, [`Support/Configuration.swift`](../Sources/Beacon/Support/Configuration.swift), with typed sections:
 
 | Type | Contents |
 | --- | --- |
@@ -100,6 +100,7 @@ Product tuning lives in one file, [`Support/Configuration.swift`](../Sources/Bea
 | `SpeedTestConfig` | Standard/Low Data Mode budgets, stream counts, request sizes, warmup/stability rules, timeouts, cooldowns and result lifetime. |
 | `LoggingConfig` | Stats cadence, byte limit and compaction retention, probe history cap, diagnostic rotation/throttling and heartbeat cadence. |
 | `ActivityConfig` (in `Shared/ActivityLevel.swift`) | Tick, probe and Wi-Fi intervals for each activity level. Defined, but not connected yet. |
+| `SignalQualityConfig` (in `Shared/WiFiTypes.swift`) | Signal and noise limits for the Wi-Fi rating. |
 | `ReliabilityConfig` | Watchdog resource/hang limits and timing, restart grace periods, helper deadlines and stale-file cleanup. |
 
 These are compiled defaults: edit the file and rebuild. `Configuration` exposes immutable defaults; speed tests retain their `.standard` and `.lowData` presets. Related values are computed, including healthy website cadence, the initial fallback delay, sampler timeout/freshness and retained stats bytes. Component constants such as `Health.window` are aliases to these defaults, not independent settings.

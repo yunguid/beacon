@@ -12,10 +12,14 @@ enum ActivityLevel: String, Sendable, CaseIterable {
     }
 }
 
-/// Intervals in seconds for one level.
+/// Intervals in seconds for one level. The three jobs share one clock, which runs jobs that are
+/// almost due together instead of waking the Mac for each one.
 struct ActivityIntervals: Equatable, Sendable {
+    /// Read the byte counters and refresh the menu bar text.
     var tick: TimeInterval
+    /// Start router and internet probes.
     var probe: TimeInterval
+    /// Read the radio.
     var wifi: TimeInterval
     /// `nettop` and process-ancestry sampling are allowed.
     var sampleApps: Bool
