@@ -130,17 +130,24 @@ private final class Day {
         readRadio()
     }
 
-    /// - Parameter work: seconds in the middle in which the Mac works a little, without saying so.
-    func sleep(for duration: TimeInterval, work: TimeInterval = 0) {
+    /// The first update after a wake still has the network from before the sleep.
+    /// - Parameters:
+    ///   - work: seconds in the middle in which the Mac works a little, without saying so.
+    ///   - notices: the ones that macOS sends.
+    func sleep(for duration: TimeInterval, work: TimeInterval = 0, notices: (sleep: Bool, wake: Bool) = (true, true)) {
         let end = now + duration
-        keep(watch.sleep())
+        if notices.sleep { keep(watch.sleep()) }
         if work > 0 {
             probes.sleep(until: now + duration / 2)
             play(for: work)
         }
         probes.sleep(until: end)
-        watch.wake()
-        probes.restart()
+        if notices.wake {
+            watch.wake()
+            probes.restart()
+            loginPage = nil
+        }
+        update()
     }
 
     func speedTest(for duration: TimeInterval, halfway: () -> Void = {}) {
@@ -449,6 +456,58 @@ private let start: TimeInterval = 4 * minute
         day.play(for: 120)
         #expect(day.events == [] && day.alertLog == [])
         #expect(day.points.allSatisfy { ($0.loss ?? 0) == 0 && ($0.health ?? 100) == 100 })
+    }
+
+    /// Wi-Fi joins again after each wake. One of the two notices can be missing.
+    @Test(arguments: [(true, true), (true, false), (false, true)])
+    func aWakeIsNotALostLink(sleepNotice: Bool, wakeNotice: Bool) {
+        let day = Day()
+        day.play(until: start)
+        for length in [8, 25, 2 * minute, 15 * minute, 60 * minute] {
+            day.sleep(for: length, notices: (sleepNotice, wakeNotice))
+            day.play(for: 0.5)
+            day.loseLink()
+            day.play(for: 4)
+            day.joinAgain()
+            day.play(for: 15 * minute)
+        }
+        #expect(day.events == [] && day.alertLog == [])
+        // So a real outage is still the first one.
+        let dead = day.probes.now
+        day.network = Day.dead
+        day.play(for: 2 * minute)
+        #expect(day.hasOutages((day.round(from: dead), nil, .internet)), "\(day.outages)")
+        #expect(day.alertKinds == [.outage])
+    }
+
+    @Test func aSecondAttemptToJoinAfterAWakeIsNoDrop() {
+        let day = Day()
+        day.play(until: start)
+        for _ in 0..<5 {
+            day.sleep(for: 10 * minute)
+            for pause in [2, 10 * minute] {
+                day.loseLink()
+                day.play(for: 3)
+                day.joinAgain()
+                day.play(for: pause)
+            }
+        }
+        #expect(day.alertLog == [])
+    }
+
+    @Test func aWakeInAPlaceWithoutANetworkIsNoOutage() {
+        let day = Day()
+        day.play(until: start)
+        day.sleep(for: 60 * minute)
+        day.loseLink()
+        day.play(for: 10 * minute)
+        #expect(day.events == [] && day.alertLog == [])
+        // A network that is there only for a moment counts, although nothing was measured.
+        day.joinAgain()
+        day.play(for: 4)
+        day.loseLink()
+        day.play(for: minute)
+        #expect(day.alertKinds == [.outage])
     }
 
     @Test func aSpeedTestIsNotCounted() throws {

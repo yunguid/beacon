@@ -196,6 +196,8 @@ struct AlertPolicy {
     private(set) var internetWorks: Bool?
     /// No wake notice has come since the sleep notice.
     var isAsleep: Bool { asleepFor != nil }
+    /// There was a link since launch or wake, so one can be lost.
+    var hasSeenLink: Bool { link != .notSeen }
 
     private var drops: [TimeInterval] = []
     private var sent: [TimeInterval] = []
@@ -220,6 +222,11 @@ struct AlertPolicy {
         }
     }
 
+    /// macOS has just reported a new link. Nothing about that one is from before a sleep.
+    mutating func joined() {
+        if link == .notSeen { link = .present }
+    }
+
     /// - Parameters:
     ///   - internet: the health report that the fault finder got. The diagnosis names the place of
     ///     a fault, which can also be a slow or lossy connection. Only the report says whether the
@@ -238,7 +245,9 @@ struct AlertPolicy {
         }
 
         let quality = wifiInUse ? wifi?.sample?.quality : nil
-        let linkReturned = followLink(offline: diagnosis.location == .offline, wifi, inUse: wifiInUse, step: step)
+        let isProven = internet != nil || diagnosis.location == .loginPage
+        let linkReturned = followLink(offline: diagnosis.location == .offline, isProven: isProven, wifi,
+                                      inUse: wifiInUse, step: step)
         let works = answer(diagnosis.location, internet)
         internetWorks = works
         let ended = followOutage(works, step: step)
@@ -318,7 +327,8 @@ struct AlertPolicy {
     }
 
     /// Returns whether a lost link has just come back.
-    private mutating func followLink(offline: Bool, _ wifi: WiFiReading?, inUse: Bool, step: TimeInterval) -> Bool {
+    /// - Parameter isProven: something was measured over the link.
+    private mutating func followLink(offline: Bool, isProven: Bool, _ wifi: WiFiReading?, inUse: Bool, step: TimeInterval) -> Bool {
         if offline {
             if wifi?.state == .off, !wiredFor.reached(config.settleFor) {
                 // Wi-Fi was turned off on purpose. The radio and the link are read at different
@@ -330,6 +340,8 @@ struct AlertPolicy {
             }
             return false
         }
+        // Right after a wake macOS still names the network from before the sleep. It may be gone.
+        if link == .notSeen, !isProven { return false }
         if let name = wifi?.sample?.ssid {
             // Joining another network is a change and not a drop.
             if link == .lost, let network, network != name { forget() }
@@ -343,7 +355,8 @@ struct AlertPolicy {
             // unstable, and not one long outage.
             downFor = nil
             outage?.countedAsDrop = true
-            drops.append(now)
+            // Wi-Fi can need more than one attempt after a wake. What did not work yet cannot drop.
+            if hasWorked { drops.append(now) }
         }
         return returned
     }

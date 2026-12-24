@@ -119,9 +119,12 @@ struct ConnectionWatch {
         let found = tracker.update(DiagnosisInput(identity: identity, wifi: reading, router: router,
                                                   internet: internet, loginPage: loginPage), at: watched)
         diagnosis = found
+        let wasAsleep = policy.isAsleep
         let alerts = policy.update(diagnosis: found, internet: internet, wifi: wifi, wifiInUse: identity.usesWiFi(wifi),
                                    allowed: allowed, at: watched)
         guard !policy.isAsleep else { return Output(alerts: alerts) }
+        // The alerts wait only so long for a wake notice that does not come.
+        if wasAsleep { wake() }
 
         // Its name may have become known only now.
         if !isOffline { network = identity }
@@ -155,9 +158,12 @@ struct ConnectionWatch {
         policy.settle(after: .networkChange)
         isOffline = identity.type == NetType.offline
         guard !isOffline else {
-            outages.linkLost(at: date)
+            if policy.hasSeenLink { outages.linkLost(at: date) }
             return Output()
         }
+        // The radio was read before this link was there.
+        if identity.type == NetType.wifi, wifi?.state != .joined { wifi = nil }
+        policy.joined()
         defer { network = identity }
         // The first network after launch and the return to the last one are not a change.
         guard let network, !identity.sameNetwork(as: network) else { return Output() }
@@ -185,6 +191,9 @@ struct ConnectionWatch {
         return finish()
     }
 
+    /// Call this at a wake and empty the health trackers before the next update. That update still
+    /// gets the network from before the sleep. It may be gone, and only a report shows that it is
+    /// there. With an old report each wake would count as a lost connection.
     mutating func wake() {
         policy.settle(after: .wake)
         answered = []
@@ -279,7 +288,6 @@ struct OutageLog {
     ///   - works: the answer of the rule that the alerts follow, see `AlertPolicy.internetWorks`.
     ///   - radioReadAt: time of the newest Wi-Fi reading that this answer is based on.
     mutating func update(works: Bool?, isOffline: Bool, location: FaultLocation, radioReadAt: Date?, at date: Date) -> [HistoryEvent] {
-        if isOffline { linkLost(at: date) }
         switch link {
         case .lost(let lostAt) where !isOffline:
             // Back on the same network. Short outages count too.

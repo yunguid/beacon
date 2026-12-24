@@ -714,6 +714,23 @@ private let hour: TimeInterval = 3600
         #expect(day.log == [])
     }
 
+    /// macOS still names the network from before the sleep, and the line in the menu can keep its
+    /// place for some seconds. Neither shows that there is a link.
+    @Test(arguments: [FaultLocation.unknown, .wifi]) func wakeIsNotADrop(shown: FaultLocation) {
+        var day = Timeline(every: 1)
+        day.play(.good, for: minute)
+        for _ in 0..<5 {
+            day.settle(after: .sleep)
+            day.skip(9)
+            day.settle(after: .wake)
+            day.play(Scene(location: shown, internet: nil), for: 1)
+            day.loseLink(for: 5, then: .good, for: 10 * minute)
+        }
+        #expect(day.log == [])
+        day.play(.dead(), for: minute)
+        #expect(day.log == ["0:52:30 outage"])
+    }
+
     @Test func outageThatStartsDuringANetworkChangeIsToldOnceAfterSettling() {
         var day = Timeline(every: 1)
         day.play(.good, for: 2 * minute)
