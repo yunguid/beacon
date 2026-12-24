@@ -29,25 +29,17 @@ struct NetTopProcessCounters: Equatable {
 /// only the second table contains the requested interval delta.
 enum AppBandwidthParser {
     static func parse(_ output: String) -> [NetTopProcessCounters]? {
-        var blocks: [[String]] = []
-        var activeBlock: Int?
-
-        for line in output.components(separatedBy: .newlines) {
-            if isHeader(line) {
-                blocks.append([])
-                activeBlock = blocks.count - 1
-            } else if let activeBlock {
-                blocks[activeBlock].append(line)
-            }
-        }
-
-        guard blocks.count >= 2 else { return nil }
-        let intervalLines = blocks[1].compactMap { line -> String? in
+        let lines = output.components(separatedBy: .newlines)
+        let headers = lines.indices.filter { isHeader(lines[$0]) }
+        guard headers.count >= 2 else { return nil }
+        let end = headers.count > 2 ? headers[2] : lines.endIndex
+        let intervalLines = lines[(headers[1] + 1)..<end].compactMap { line -> String? in
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
         }
-        let header = output.components(separatedBy: .newlines).first { $0.hasPrefix(NettopFormat.headerPrefix) }
-        let columns = header.map { Array($0.components(separatedBy: ",").dropFirst().dropLast()) } ?? NettopFormat.byteColumns
+        let header = lines[headers[1]]
+        let columns = header.hasPrefix(NettopFormat.headerPrefix)
+            ? Array(header.components(separatedBy: ",").dropFirst().dropLast()) : NettopFormat.byteColumns
         var rows: [NetTopProcessCounters] = []
         for line in intervalLines {
             // A process can disappear between nettop's sample and PID attribution, and some
@@ -61,10 +53,10 @@ enum AppBandwidthParser {
     }
 
     private static func isHeader(_ line: String) -> Bool {
+        guard line.contains(NettopFormat.bytesIn) else { return false }
         let columns = line.split(separator: ",", omittingEmptySubsequences: false).map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-                .lowercased()
         }
         return columns.contains(NettopFormat.bytesIn) && columns.contains(NettopFormat.bytesOut)
     }
@@ -183,6 +175,7 @@ enum AppBandwidthProcessGrouper {
         return resolved
     }
 
+    /// One entry per identity, in no particular order: the menu ranks them.
     static func aggregate(_ rows: [NetTopProcessCounters],
                           identityFor: (NetTopProcessCounters) -> AppBandwidthProcessIdentity)
         -> [AppBandwidthUsage] {
@@ -206,9 +199,6 @@ enum AppBandwidthProcessGrouper {
         return totals.values.map {
             AppBandwidthUsage(id: $0.identity.id, name: $0.identity.name,
                               downBytes: $0.down, upBytes: $0.up)
-        }.sorted {
-            let lhs = $0.downBytes + $0.upBytes, rhs = $1.downBytes + $1.upBytes
-            return lhs == rhs ? $0.id.localizedStandardCompare($1.id) == .orderedAscending : lhs > rhs
         }
     }
 
@@ -225,90 +215,120 @@ enum AppBandwidthProcessGrouper {
     }
 }
 
-/// Repeatedly samples nettop away from the main thread and pairs process byte deltas with an
-/// optional physical-interface delta. Attribution is approximate because the samplers start at
-/// slightly different times; process totals remain available when interface counters cannot be read.
+/// When and how long nettop runs. It reads the counters of every socket on the Mac, so it runs
+/// only while the menu shows the result.
+struct AppSamplingConfig {
+    /// Length of the measurements until the first one succeeds, so that a menu that just
+    /// opened has its list within a few seconds.
+    var firstWindow: TimeInterval = 3
+    /// A menu that closes again within this time never starts nettop.
+    var openDelay: TimeInterval = 0.25
+}
+
+extension Configuration {
+    /// Sampling of the traffic of each app.
+    static let appSampling = AppSamplingConfig()
+}
+
+/// Repeatedly samples nettop away from the main thread while sampling is on, and pairs process
+/// byte deltas with an optional physical-interface delta. Attribution is approximate because the
+/// samplers start at slightly different times; process totals remain available when interface
+/// counters cannot be read.
 final class AppBandwidthMonitor {
     static let sampleInterval = Configuration.monitoring.appSampleInterval
-    private static let commandTimeout = Configuration.monitoring.appCommandTimeout
-    private static let maxSampleSeconds = Configuration.monitoring.appMaxSampleSeconds
+    typealias Command = (path: String, arguments: [String])
+
+    private let config: AppSamplingConfig
+    private let command: (TimeInterval) -> Command
+    private let callbackQueue: DispatchQueue
+    /// Runs one sampling loop at a time. When the menu opens again its loop waits here until the
+    /// last nettop has ended, so opening and closing quickly cannot pile them up.
+    let queue = DispatchQueue(label: "beacon.apps", qos: .utility)
 
     private let condition = NSCondition()
     private var generation = 0
-    private var started = false
+    private var sampling = false
     private var handler: ((AppBandwidthSnapshot?) -> Void)?
     private var currentProcess: Process?
+    private var isActive: Bool { sampling && handler != nil }
 
-    func start(handler: @escaping (AppBandwidthSnapshot?) -> Void) {
-        condition.lock()
-        self.handler = handler
-        guard !started else { condition.unlock(); return }
-        started = true
-        generation += 1
-        let token = generation
-        condition.unlock()
-        DispatchQueue.global(qos: .utility).async { [weak self] in self?.sampleLoop(generation: token) }
+    init(config: AppSamplingConfig = Configuration.appSampling, callbackQueue: DispatchQueue = .main,
+         command: @escaping (TimeInterval) -> Command = AppBandwidthMonitor.nettop) {
+        self.config = config
+        self.callbackQueue = callbackQueue
+        self.command = command
     }
 
-    /// Starts a fresh sampler run. In-flight results and callbacks already queued to main are
-    /// invalidated, which is used when the active network connection changes.
-    func reset() {
+    /// nettop accumulates all bytes between the baseline and the second sample, so its result
+    /// ranks the whole window.
+    static func nettop(window: TimeInterval) -> Command {
+        ("/usr/bin/nettop", ["-L", "2", "-n", "-x", "-d", "-s", String(Int(window)),
+                             "-J", NettopFormat.requestedColumns, "-t", "wifi", "-t", "wired", "-c"])
+    }
+
+    /// Sets who receives the results. Nothing is measured before `setSampling` is on.
+    func start(handler: @escaping (AppBandwidthSnapshot?) -> Void) { change { self.handler = handler } }
+
+    /// On while the menu is open. Turning it off stops nettop at once.
+    func setSampling(_ on: Bool) { change { sampling = on } }
+
+    /// Starts over when the active network connection changes. In-flight results and callbacks
+    /// already queued are invalidated.
+    func reset() { change(startOver: true) {} }
+
+    func stop() { change { sampling = false; handler = nil } }
+
+    /// Every change of what should run goes through here: the loop that is no longer wanted ends
+    /// with its nettop, and a new one starts if sampling is still on.
+    private func change(startOver: Bool = false, _ body: () -> Void) {
         condition.lock()
+        let wasActive = isActive
+        body()
+        guard startOver || isActive != wasActive else { condition.unlock(); return }
         generation += 1
-        let token = generation
-        let shouldRestart = started
+        let token = generation, runs = isActive
         let process = currentProcess
         currentProcess = nil
         condition.broadcast()
         condition.unlock()
         requestTermination(process)
-        if shouldRestart {
-            DispatchQueue.global(qos: .utility).async { [weak self] in self?.sampleLoop(generation: token) }
-        }
-    }
-
-    func stop() {
-        condition.lock()
-        generation += 1
-        started = false
-        handler = nil
-        let process = currentProcess
-        currentProcess = nil
-        condition.broadcast()
-        condition.unlock()
-        requestTermination(process)
+        if runs { queue.async { [weak self] in self?.sampleLoop(generation: token) } }
     }
 
     private func sampleLoop(generation token: Int) {
+        guard wait(seconds: config.openDelay, generation: token) else { return }
+        var window = config.firstWindow
         var failures = 0
         while isCurrent(token) {
             // This loop is one never-ending work item: without a pool per sample, everything
             // Process, Pipe and NSRunningApplication autorelease piles up (~35 MB/day).
-            let snapshot = autoreleasepool { collect(generation: token) }
-            if let snapshot {
+            let snapshot = autoreleasepool { collect(generation: token, window: window) }
+            deliver(snapshot, generation: token)
+            if snapshot != nil {
                 failures = 0
-                deliver(snapshot, generation: token)
+                window = Self.sampleInterval
             } else {
                 failures += 1
-                deliver(nil, generation: token)
                 let backoff = min(Configuration.monitoring.appRetryMaxDelay, pow(2.0, Double(min(failures - 1, Configuration.monitoring.appRetryMaxExponent))))
-                guard wait(seconds: backoff, generation: token) else { break }
+                guard wait(seconds: backoff, generation: token) else { return }
             }
         }
     }
 
-    private func collect(generation token: Int) -> AppBandwidthSnapshot? {
+    private func collect(generation token: Int, window: TimeInterval) -> AppBandwidthSnapshot? {
         guard isCurrent(token) else { return nil }
         var ancestry = ProcessAncestry()
         ancestry.capture()
         let before = readCounters()
         let beganAt = BandwidthClock.now()
-        guard let output = runNettop(generation: token, captureProcesses: { ancestry.capture() }), isCurrent(token),
+        let timeout = window + Configuration.monitoring.appSampleAllowance
+        guard let output = runNettop(generation: token, window: window, timeout: timeout,
+                                     captureProcesses: { ancestry.capture() }), isCurrent(token),
               let rows = AppBandwidthParser.parse(output) else { return nil }
         let after = readCounters()
         guard isCurrent(token) else { return nil }
         let seconds = BandwidthClock.now() - beganAt
-        guard seconds.isFinite, seconds > 0, seconds <= Self.maxSampleSeconds else { return nil }
+        guard seconds.isFinite, seconds > 0, seconds <= timeout else { return nil }
 
         func resolveIdentity(_ row: NetTopProcessCounters) -> AppBandwidthProcessIdentity {
             // Beacon's own website checks (curl) count as Beacon, not as the user's curl.
@@ -321,12 +341,13 @@ final class AppBandwidthMonitor {
         }
         let resolved = Dictionary(rows.map { ($0.pid, resolveIdentity($0)) }, uniquingKeysWith: { first, _ in first })
         let identities = AppBandwidthProcessGrouper.aggregate(rows) { resolved[$0.pid]! }
-        var connections = ConnectionCounts.parse(output)
+        // The log states packets for a full window, so a short first one has no counts.
+        var connections = window == Self.sampleInterval ? ConnectionCounts.parse(output) : nil
         let connectionApps = connections?.processCounts.compactMap { pid, count in
             resolved[pid].map { AppConnectionUsage(id: $0.id, name: $0.name, open: count,
                 received: connections?.processPackets[pid]?.received ?? 0,
                 sent: connections?.processPackets[pid]?.sent ?? 0) }
-        }.sorted { $0.name < $1.name } ?? []
+        } ?? []
         connections?.apps = connectionApps
         let processTotal = identities.reduce(0.0) { $0 + $1.downBytes + $1.upBytes }
         var totalBytes = processTotal
@@ -341,13 +362,12 @@ final class AppBandwidthMonitor {
                                     connections: connections)
     }
 
-    private func runNettop(generation token: Int, captureProcesses: () -> Void) -> String? {
+    private func runNettop(generation token: Int, window: TimeInterval, timeout: TimeInterval,
+                           captureProcesses: () -> Void) -> String? {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
-        // nettop accumulates all bytes between the baseline and the second sample. A ten-second
-        // interval ranks the whole window, rather than publishing a delayed five-second reading.
-        process.arguments = ["-L", "2", "-n", "-x", "-d", "-s", String(Int(Self.sampleInterval)),
-                             "-J", NettopFormat.requestedColumns, "-t", "wifi", "-t", "wired", "-c"]
+        let (path, arguments) = command(window)
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
         let inputPipe = Pipe()
         let outputPipe = Pipe()
         let errorPipe = Pipe()
@@ -396,14 +416,14 @@ final class AppBandwidthMonitor {
         let startedAt = BandwidthClock.now()
         var timedOut = false
         // One wake a second to record short-lived processes; nettop's exit ends the wait at
-        // once, including when `reset` or `stop` terminates it.
+        // once, including when `change` terminates it.
         while exited.wait(timeout: .now() + 1) == .timedOut, process.isRunning {
             captureProcesses()
             if !isCurrent(token) {
                 requestTermination(process)
                 break
             }
-            if BandwidthClock.now() - startedAt >= Self.commandTimeout {
+            if BandwidthClock.now() - startedAt >= timeout {
                 timedOut = true
                 requestTermination(process)
                 break
@@ -434,7 +454,7 @@ final class AppBandwidthMonitor {
 
     private func attach(_ process: Process, generation token: Int) -> Bool {
         condition.lock(); defer { condition.unlock() }
-        guard started, generation == token else { return false }
+        guard isActive, generation == token else { return false }
         currentProcess = process
         return true
     }
@@ -446,23 +466,26 @@ final class AppBandwidthMonitor {
 
     private func isCurrent(_ token: Int) -> Bool {
         condition.lock(); defer { condition.unlock() }
-        return started && generation == token
+        return isActive && generation == token
     }
 
+    /// False when the run ended before or during the wait.
     private func wait(seconds: TimeInterval, generation token: Int) -> Bool {
         condition.lock(); defer { condition.unlock() }
-        guard started, generation == token else { return false }
-        _ = condition.wait(until: Date().addingTimeInterval(seconds))
-        return started && generation == token
+        let until = Date().addingTimeInterval(seconds)
+        while isActive, generation == token {
+            guard condition.wait(until: until) else { break }
+        }
+        return isActive && generation == token
     }
 
     private func deliver(_ snapshot: AppBandwidthSnapshot?, generation token: Int) {
-        condition.lock()
-        guard started, generation == token, let handler else { condition.unlock(); return }
-        condition.unlock()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isCurrent(token) else { return }
-            handler(snapshot)
+        callbackQueue.async { [weak self] in
+            guard let self else { return }
+            self.condition.lock()
+            let handler = self.isActive && self.generation == token ? self.handler : nil
+            self.condition.unlock()
+            handler?(snapshot)
         }
     }
 
