@@ -125,7 +125,7 @@ Events are written at once. The start of an outage is written when it is confirm
 
 ## Diagnostic log
 
-If Beacon shows something unexpected, `Beacon.log` has the details. It is plain text, with a time, a level, a category in brackets and a message in each line. Console.app also lists it under Log Reports. It records:
+If Beacon shows something unexpected, `Beacon.log` has the details. It is plain text, with the time in UTC, a level, a category in brackets and a message in each line. Console.app also lists it under Log Reports. It records:
 
 - the start and the end of each outage, each change of the [diagnosis](HOW-IT-WORKS.md#where-a-problem-is) and each roam
 - each change of access state or health band, with score, loss, jitter and latency. The bands are 95 to 100%, and then each ten points below.

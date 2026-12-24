@@ -10,7 +10,7 @@ Beacon is one native macOS app in one target. The folders under `Sources/Beacon/
 
 ## How a measurement travels
 
-1. `WakeClock` is the one timer. At each wake it tells `AppDelegate` which jobs are due: probes, the radio, or the byte counters and the menu bar.
+1. `WakeClock` is the one timer for all measurements. At each wake it tells `AppDelegate` which jobs are due: probes, the radio, or the byte counters and the menu bar.
 2. The work runs on other queues, and its results come back to the main thread.
 3. `AppDelegate` gives them to the health trackers and to `ConnectionWatch`. It computes the reports for the internet and the router once for each event. The menu, the fault finder, the history and the notifications therefore judge the same moment.
 4. `ConnectionWatch` returns history points, history events and alerts.

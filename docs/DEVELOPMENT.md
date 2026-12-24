@@ -132,7 +132,7 @@ Tests cannot show whether macOS behaves as expected. This list can. It is writte
 
 You need a MacBook with macOS 14 or later, Wi-Fi, and a router whose internet cable you can unplug. On another Mac, skip the steps with a battery and a lid.
 
-If something differs from the text, write down the number of the check, the time, and the lines of the log around it. The log contains network names and identifiers of access points. Remove them before you publish anything.
+If something differs from the text, write down the number of the check, the time, and the lines of the log around it. The times in the log are in UTC. The log contains network names and identifiers of access points. Remove them before you publish anything.
 
 ### Build and start
 

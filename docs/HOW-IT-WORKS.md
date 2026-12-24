@@ -15,7 +15,7 @@ One rule holds everywhere. A value that was not measured stays empty. It never c
 
 Beacon does as much work as the situation needs. Every repeated job takes its interval from the current level. The first level that applies counts, from top to bottom:
 
-| Level | When | Rates and menu bar | Probes | Wi-Fi reading | Traffic of apps | Timer wakes a minute |
+| Level | When | Rates | Probes | Wi-Fi reading | Traffic of apps | Timer wakes a minute |
 | --- | --- | --- | --- | --- | --- | --- |
 | Menu open | The menu is open | 1 s | 3 s | 2 s | yes | 60 |
 | Trouble | Something failed or got worse | 1 s | 3 s | 5 s | no | 60 |
@@ -24,7 +24,7 @@ Beacon does as much work as the situation needs. Every repeated job takes its in
 
 Low Power Mode counts as battery on every Mac, because the user asked to save energy. Power from a UPS does not count.
 
-- All jobs share one timer, because each wake costs energy even when little is done. Jobs that are almost due run in the same wake.
+- The jobs in the table share one timer, because each wake costs energy even when little is done. Jobs that are almost due run in the same wake.
 - A job may run early by 15% of the shortest interval. It may also wait past its time for up to 35% of its own interval. At the normal level, the rates and the Wi-Fi reading therefore run with every second probe, which is every six seconds.
 - macOS may fire the timer later by up to 10% of the wait, to join the wakes of other apps. There are then slightly fewer wakes than in the table.
 - A change of level takes effect at once. The time since the last run counts against the new interval.
@@ -313,7 +313,7 @@ The signal before a roam is the last one from the old access point, if it is at 
 
 A change of interface, connection type, router or network name starts a new network, and the measurements start again. A roam does not. Beacon should show what a roam costs, and a new start would hide exactly that.
 
-Beacon notices a wake and a change of the network path at once. It finds a new name or router on the same path within about 15 seconds.
+Beacon notices a wake and a change of the network path at once. It finds a new name or router on the same path within about 20 seconds.
 
 Without Location access Beacon does not know the name. When it learns the name of the present link, for example just after launch, that is not a change.
 

@@ -60,7 +60,7 @@ Each of these answers a specific failure. They can change, but a change should a
 
 ### What it costs
 
-- Every repeated job takes its interval from `Configuration.activity` and runs from the one `WakeClock`. A second timer would wake the Mac again and undo the saving.
+- Every repeated job takes its interval from `Configuration.activity` and runs from the one `WakeClock`. A second timer would wake the Mac again and undo the saving. Only the watchdog has its own, because it must notice when the main thread hangs.
 - `nettop` runs only while the menu is open, because it reads the counters of every socket on the Mac.
 - Starting a process for each check was one of the two largest costs in the background. Prefer work inside the app to a helper process.
 - Rows of the menu are updated only while it is open.
