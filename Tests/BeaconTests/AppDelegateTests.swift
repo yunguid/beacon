@@ -1,0 +1,61 @@
+import AppKit
+import Testing
+@testable import Beacon
+
+/// The connections between the parts that only the app delegate makes. Nothing here is launched, so
+/// no test reaches the network, macOS or the files of the person who runs it.
+@Suite @MainActor struct AppDelegateTests {
+    /// Keeps what the app would write.
+    private final class App: AppDelegate {
+        var statsLines: [[String: Any]] = []
+        /// How long ago the Mac woke, as far as the app knew at each heartbeat.
+        var heartbeats: [TimeInterval] = []
+
+        override func appendStatsLine(_ line: String) {
+            statsLines.append((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:])
+        }
+        override func heartbeat(at now: TimeInterval) { heartbeats.append(now - lastWakeAt) }
+
+        var secondsOfStats: [Double?] { statsLines.map { $0["secs"] as? Double } }
+    }
+
+    private let start = BandwidthClock.now()
+    private let wifi = Identity(iface: "en0", type: NetType.wifi, network: "Example Network", bssid: "02:00:00:00:00:01",
+                                router: "192.0.2.1", rssi: -55, noise: -90, txRate: 400, channel: 44)
+
+    /// Has measured for five seconds.
+    private func runningApp() -> App {
+        let app = App()
+        app.identityJob = OccasionalJob(every: .infinity) // It would run helpers.
+        app.hasResolvedIdentity = true
+        app.setIdentity(wifi)
+        app.bandwidth = BandwidthTracker(counters: Counters(), at: start)
+        app.probeStats = ProbeStatsWindow(at: start)
+        app.probeStats.recordWAN(.wan(20))
+        app.tick(counters: Counters(), at: start + 5)
+        return app
+    }
+
+    // MARK: Sleep
+
+    @Test func aStatsLineLeavesOutTheTimeThatTheMacSlept() {
+        let app = runningApp()
+        app.wake([.tick], counters: Counters(), at: start + 3600)
+        #expect(app.secondsOfStats == [5])
+    }
+
+    @Test func aNetworkThatChangedDuringSleepDoesNotAddTheSleepToAStatsLine() {
+        let app = runningApp()
+        var other = wifi
+        other.router = "198.51.100.1"
+        app.applyIdentity(other, counters: Counters(), at: start + 3600)
+        #expect(app.secondsOfStats == [5])
+    }
+
+    /// macOS does not announce every wake, and the clock can run before the notice.
+    @Test func aHeartbeatAfterSleepDoesNotTakeTheSleepForSilence() {
+        let app = runningApp()
+        app.wake([.tick], counters: Counters(), at: start + 3600)
+        #expect(app.heartbeats == [0])
+    }
+}
