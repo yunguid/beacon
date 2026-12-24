@@ -9,10 +9,11 @@
 //   A reply is accepted only if its identifier, sequence number, source address and random
 //   payload all match a request we sent, and its checksum is valid.
 //
-// One socket and one receiver thread serve all probes. RTT is the kernel's receive timestamp
-// (SO_TIMESTAMP) minus the send time, like ping(8), cross-checked against the monotonic clock
-// so a wall-clock change cannot produce a bogus value. If the socket cannot be created at all
-// (e.g. blocked by policy), callers fall back to /sbin/ping.
+// One socket serves all probes. It is read only when the kernel reports a packet, so it costs
+// nothing while none arrive. RTT is the kernel's receive timestamp (SO_TIMESTAMP) minus the send
+// time, like ping(8), cross-checked against the monotonic clock so a wall-clock change cannot
+// produce a bogus value. If the socket cannot be created at all (e.g. blocked by policy),
+// callers fall back to /sbin/ping.
 
 import Darwin
 import Foundation
@@ -36,15 +37,18 @@ final class ICMPPinger: @unchecked Sendable {
         let sentWall: timeval
         let sentMono: TimeInterval
         let done = DispatchSemaphore(value: 0)
-        var reply: (ms: Double, ttl: Int)?
+        /// Set before `done` is signalled.
+        var result = Result.lost
         init(address: in_addr_t, payload: [UInt8], sentWall: timeval, sentMono: TimeInterval) {
             self.address = address; self.payload = payload; self.sentWall = sentWall; self.sentMono = sentMono
         }
     }
 
     private let lock = NSLock()
+    private let queue = DispatchQueue(label: "beacon.icmp", qos: .userInitiated)
     private var fd: Int32 = -1
-    /// Bumped whenever the socket is replaced, so a stale receiver thread exits.
+    private var receiver: DatagramReceiver?
+    /// Tells a failure of the current socket from a late one of a socket already replaced.
     private var generation = 0
     private var permanentlyUnavailable = false
     private let identifier = UInt16.random(in: 1...UInt16.max)
@@ -54,52 +58,64 @@ final class ICMPPinger: @unchecked Sendable {
     // MARK: - Probe
 
     func ping(_ address: in_addr, timeoutMs: Int) -> Result {
-        guard let socket = ensureSocket() else {
-            lock.lock(); let gone = permanentlyUnavailable; lock.unlock()
-            return gone ? .unavailable : .unmeasured("no ICMP socket")
-        }
         var payload = [UInt8](repeating: 0, count: Self.payloadSize)
         arc4random_buf(&payload, payload.count)
 
         lock.lock()
+        guard ensureSocket() else {
+            let gone = permanentlyUnavailable
+            lock.unlock()
+            return gone ? .unavailable : .unmeasured("no ICMP socket")
+        }
         var seq = nextSequence
         // Skip sequence numbers still awaiting replies (after a wrap).
         while waiters[seq] != nil { seq &+= 1 }
         nextSequence = seq &+ 1
+        let packet = Self.echoRequest(identifier: identifier, sequence: seq, payload: payload)
         var wall = timeval(); gettimeofday(&wall, nil)
         let waiter = Waiter(address: address.s_addr, payload: payload, sentWall: wall, sentMono: BandwidthClock.now())
         waiters[seq] = waiter
+        // Replacing the socket takes the lock too, so this descriptor is still ours.
+        let failure = send(packet, to: address)
+        if let failure, [EBADF, ENOTSOCK, EPIPE].contains(failure) { closeSocket() }
         lock.unlock()
         defer { lock.lock(); if waiters[seq] === waiter { waiters[seq] = nil }; lock.unlock() }
 
-        let packet = Self.echoRequest(identifier: identifier, sequence: seq, payload: payload)
+        if let failure {
+            // No route, interface down: the network's problem, as ping(8) counts it.
+            if [EHOSTUNREACH, ENETUNREACH, ENETDOWN, EHOSTDOWN, EADDRNOTAVAIL].contains(failure) { return .lost }
+            return .unmeasured("sendto: \(String(cString: strerror(failure)))")
+        }
+        guard waiter.done.wait(timeout: .now() + .milliseconds(timeoutMs)) == .success else { return .lost }
+        return waiter.result
+    }
+
+    /// Nil when sent, otherwise the error number.
+    private func send(_ packet: [UInt8], to address: in_addr) -> Int32? {
         var to = sockaddr_in()
         to.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         to.sin_family = sa_family_t(AF_INET)
         to.sin_addr = address
         let sent = withUnsafePointer(to: &to) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                sendto(socket, packet, packet.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                sendto(fd, packet, packet.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
-        if sent != packet.count {
-            let err = errno
-            // No route, interface down: the network's problem, as ping(8) counts it.
-            if [EHOSTUNREACH, ENETUNREACH, ENETDOWN, EHOSTDOWN, EADDRNOTAVAIL].contains(err) { return .lost }
-            if err == EBADF || err == ENOTSOCK { resetSocket(ifGeneration: nil) }
-            return .unmeasured("sendto: \(String(cString: strerror(err)))")
-        }
-        guard waiter.done.wait(timeout: .now() + .milliseconds(timeoutMs)) == .success,
-              let reply = waiter.reply else { return .lost }
-        return .reply(ms: reply.ms, ttl: reply.ttl)
+        return sent == packet.count ? nil : errno
     }
 
     // MARK: - Socket
 
-    private func ensureSocket() -> Int32? {
+    /// Closes the socket; the next probe opens a fresh one.
+    func replaceSocket() {
         lock.lock(); defer { lock.unlock() }
-        if fd >= 0 { return fd }
-        if permanentlyUnavailable { return nil }
+        closeSocket()
+    }
+
+    /// Opens the socket unless it is open. False when that fails. Call with the lock held.
+    private func ensureSocket() -> Bool {
+        if fd >= 0 { return true }
+        if permanentlyUnavailable { return false }
         let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)
         guard s >= 0 else {
             let err = errno
@@ -109,7 +125,7 @@ final class ICMPPinger: @unchecked Sendable {
             } else {
                 DiagLog.shared.warn("icmp", "cannot open ICMP socket: \(String(cString: strerror(err)))", throttleKey: "icmp-socket")
             }
-            return nil
+            return false
         }
         _ = fcntl(s, F_SETFD, FD_CLOEXEC)
         var on: Int32 = 1
@@ -118,86 +134,55 @@ final class ICMPPinger: @unchecked Sendable {
         // Every echo reply on this Mac arrives here; leave room for other processes' pings.
         var rcvbuf: Int32 = 256 * 1024
         setsockopt(s, SOL_SOCKET, SO_RCVBUF, &rcvbuf, socklen_t(MemoryLayout<Int32>.size))
-        // Wake at least once a second so a replaced socket's thread notices and exits.
-        var tv = timeval(tv_sec: 1, tv_usec: 0)
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         fd = s
         generation &+= 1
         let gen = generation
-        let thread = Thread { [weak self] in self?.receiveLoop(socket: s, generation: gen) }
-        thread.name = "beacon.icmp"
-        thread.qualityOfService = .userInitiated
-        thread.start()
-        return s
+        receiver = DatagramReceiver(socket: s, queue: queue, received: { [weak self] in self?.received($0) },
+                                    failed: { [weak self] in self?.receiverFailed($0, generation: gen) })
+        return true
     }
 
-    /// Closes the socket; the next probe opens a fresh one. The receiver thread owns the close.
-    private func resetSocket(ifGeneration gen: Int?) {
+    private func receiverFailed(_ reason: String, generation gen: Int) {
         lock.lock(); defer { lock.unlock() }
-        guard fd >= 0, gen == nil || gen == generation else { return }
+        guard gen == generation else { return }
+        DiagLog.shared.warn("icmp", "\(reason); reopening", throttleKey: "icmp-recv")
+        closeSocket()
+    }
+
+    /// Call with the lock held. Replies to the probes still waiting can no longer be read, which
+    /// says nothing about the network, so those probes do not count as lost.
+    private func closeSocket() {
+        guard fd >= 0 else { return }
         fd = -1
-        generation &+= 1
-    }
-
-    private func isCurrent(_ gen: Int) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return gen == generation
-    }
-
-    private func receiveLoop(socket s: Int32, generation gen: Int) {
-        defer { close(s) }
-        var buffer = [UInt8](repeating: 0, count: 2048)
-        var control = [UInt8](repeating: 0, count: 256)
-        while isCurrent(gen) {
-            var from = sockaddr_in()
-            var iov = iovec()
-            var msg = msghdr()
-            let n: Int = buffer.withUnsafeMutableBytes { buf in
-                control.withUnsafeMutableBytes { ctl in
-                    withUnsafeMutablePointer(to: &from) { fromPtr in
-                        withUnsafeMutablePointer(to: &iov) { iovPtr in
-                            iovPtr.pointee.iov_base = buf.baseAddress
-                            iovPtr.pointee.iov_len = buf.count
-                            msg.msg_name = UnsafeMutableRawPointer(fromPtr)
-                            msg.msg_namelen = socklen_t(MemoryLayout<sockaddr_in>.size)
-                            msg.msg_iov = iovPtr
-                            msg.msg_iovlen = 1
-                            msg.msg_control = ctl.baseAddress
-                            msg.msg_controllen = socklen_t(ctl.count)
-                            return recvmsg(s, &msg, 0)
-                        }
-                    }
-                }
-            }
-            let receivedMono = BandwidthClock.now()
-            if n < 0 {
-                let err = errno
-                if err == EAGAIN || err == EWOULDBLOCK || err == EINTR { continue }
-                DiagLog.shared.warn("icmp", "recvmsg: \(String(cString: strerror(err))); reopening", throttleKey: "icmp-recv")
-                resetSocket(ifGeneration: gen)
-                return
-            }
-            guard let echo = Self.parseEchoReply(Array(buffer[0..<n])), echo.identifier == identifier else { continue }
-            let kernelTime = Self.timestamp(control: control, length: Int(msg.msg_controllen))
-
-            lock.lock()
-            guard let waiter = waiters[echo.sequence], waiter.address == from.sin_addr.s_addr,
-                  waiter.payload == echo.payload else { lock.unlock(); continue }
-            waiters[echo.sequence] = nil
-            lock.unlock()
-
-            let mono = (receivedMono - waiter.sentMono) * 1000
-            var ms = mono
-            if let k = kernelTime {
-                let kernel = Double(k.tv_sec - waiter.sentWall.tv_sec) * 1000
-                    + Double(Int(k.tv_usec) - Int(waiter.sentWall.tv_usec)) / 1000
-                // The kernel stamps arrival before this thread wakes, so it is the more precise
-                // value, unless the wall clock moved in between.
-                if kernel >= 0, kernel <= mono + 5 { ms = kernel }
-            }
-            waiter.reply = (max(0, ms), echo.ttl)
+        receiver?.cancel()
+        receiver = nil
+        for waiter in waiters.values {
+            waiter.result = .unmeasured("ICMP socket replaced")
             waiter.done.signal()
         }
+        waiters = [:]
+    }
+
+    private func received(_ datagram: DatagramReceiver.Datagram) {
+        let receivedMono = BandwidthClock.now()
+        guard let echo = Self.parseEchoReply(datagram.bytes), echo.identifier == identifier else { return }
+        lock.lock()
+        guard let waiter = waiters[echo.sequence], waiter.address == datagram.source,
+              waiter.payload == echo.payload else { lock.unlock(); return }
+        waiters[echo.sequence] = nil
+        lock.unlock()
+
+        let mono = (receivedMono - waiter.sentMono) * 1000
+        var ms = mono
+        if let arrived = datagram.arrived {
+            let kernel = Double(arrived.tv_sec - waiter.sentWall.tv_sec) * 1000
+                + Double(Int(arrived.tv_usec) - Int(waiter.sentWall.tv_usec)) / 1000
+            // The kernel stamps arrival before this code runs, so it is the more precise value,
+            // unless the wall clock moved in between.
+            if kernel >= 0, kernel <= mono + 5 { ms = kernel }
+        }
+        waiter.result = .reply(ms: max(0, ms), ttl: echo.ttl)
+        waiter.done.signal()
     }
 
     // MARK: - Packets (pure, tested)
@@ -257,6 +242,83 @@ final class ICMPPinger: @unchecked Sendable {
             offset += (len + 3) & ~3  // CMSG_ALIGN: 4-byte alignment on Darwin
         }
         return nil
+    }
+}
+
+/// Reads one datagram socket. The kernel reports each arrival, so waiting costs nothing.
+///
+/// It owns the descriptor and closes it once no read can still be running. Closing it earlier
+/// could make a read use a number that the system has already given to another file.
+final class DatagramReceiver {
+    struct Datagram {
+        let bytes: [UInt8]
+        let source: in_addr_t
+        /// When the packet reached the kernel, if the socket has SO_TIMESTAMP set.
+        let arrived: timeval?
+    }
+
+    private enum Read { case datagram(Datagram), nothing, failed(String) }
+
+    private let events: DispatchSourceRead
+
+    /// Both handlers run on `queue`. `failed` is called at most once, for a socket that can
+    /// receive nothing any more, and no handler runs after it.
+    init(socket: Int32, queue: DispatchQueue, received: @escaping (Datagram) -> Void,
+         failed: @escaping (String) -> Void) {
+        let events = DispatchSource.makeReadSource(fileDescriptor: socket, queue: queue)
+        self.events = events
+        events.setEventHandler {
+            // One wake takes everything that has arrived.
+            while !events.isCancelled {
+                switch Self.read(socket) {
+                case .datagram(let datagram): received(datagram)
+                case .nothing: return
+                case .failed(let reason):
+                    events.cancel()
+                    failed(reason)
+                }
+            }
+        }
+        events.setCancelHandler { close(socket) }
+        events.activate()
+    }
+
+    deinit { events.cancel() }
+
+    func cancel() { events.cancel() }
+
+    private static func read(_ socket: Int32) -> Read {
+        var buffer = [UInt8](repeating: 0, count: 2048)
+        var control = [UInt8](repeating: 0, count: 256)
+        var from = sockaddr_in()
+        var iov = iovec()
+        var msg = msghdr()
+        let n: Int = buffer.withUnsafeMutableBytes { buf in
+            control.withUnsafeMutableBytes { ctl in
+                withUnsafeMutablePointer(to: &from) { fromPtr in
+                    withUnsafeMutablePointer(to: &iov) { iovPtr in
+                        iovPtr.pointee.iov_base = buf.baseAddress
+                        iovPtr.pointee.iov_len = buf.count
+                        msg.msg_name = UnsafeMutableRawPointer(fromPtr)
+                        msg.msg_namelen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                        msg.msg_iov = iovPtr
+                        msg.msg_iovlen = 1
+                        msg.msg_control = ctl.baseAddress
+                        msg.msg_controllen = socklen_t(ctl.count)
+                        return recvmsg(socket, &msg, MSG_DONTWAIT)
+                    }
+                }
+            }
+        }
+        let error = errno
+        if n > 0 {
+            return .datagram(Datagram(bytes: Array(buffer[0..<n]), source: from.sin_addr.s_addr,
+                                      arrived: ICMPPinger.timestamp(control: control, length: Int(msg.msg_controllen))))
+        }
+        // The kernel reports a socket that was shut down as readable for ever, with nothing in it.
+        if n == 0 { return .failed("the ICMP socket was shut down") }
+        if [EAGAIN, EWOULDBLOCK, EINTR].contains(error) { return .nothing }
+        return .failed("recvmsg: \(String(cString: strerror(error)))")
     }
 }
 
