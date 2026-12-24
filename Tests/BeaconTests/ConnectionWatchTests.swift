@@ -18,6 +18,8 @@ private final class Day {
         set { conditions.network = newValue }
     }
     var radio = WiFiLinkState.joined
+    /// macOS answers no question about the radio.
+    var radioIsSilent = false
     var rssi = -60
     var name: String? = "Example Network"
     var bssid = "02:00:00:00:00:01"
@@ -62,6 +64,7 @@ private final class Day {
     }
 
     func readRadio() {
+        guard !radioIsSilent else { return }
         let sample = WiFiSample(at: date(now), interface: "en0", ssid: name, bssid: bssid, rssi: rssi, noise: -92, txRateMbps: 780)
         keep(watch.add(WiFiReading(at: date(now), state: radio, sample: radio == .joined ? sample : nil)))
     }
@@ -127,19 +130,28 @@ private final class Day {
         readRadio()
     }
 
-    func sleep(for duration: TimeInterval) {
+    /// - Parameter work: seconds in the middle in which the Mac works a little, without saying so.
+    func sleep(for duration: TimeInterval, work: TimeInterval = 0) {
+        let end = now + duration
         keep(watch.sleep())
-        probes.sleep(until: now + duration)
+        if work > 0 {
+            probes.sleep(until: now + duration / 2)
+            play(for: work)
+        }
+        probes.sleep(until: end)
         watch.wake()
         probes.restart()
     }
 
-    func speedTest(for duration: TimeInterval) {
+    func speedTest(for duration: TimeInterval, halfway: () -> Void = {}) {
         for isRunning in [true, false] {
             watch.speedTest(isRunning: isRunning, at: date(now))
             probes.paused = isRunning
             probes.epoch += 1
-            if isRunning { play(for: duration) }
+            guard isRunning else { return }
+            play(for: duration / 2)
+            halfway()
+            play(for: duration / 2)
         }
     }
 
@@ -196,6 +208,8 @@ private final class Day {
 }
 
 private let minute: TimeInterval = 60
+/// What a test is about begins here, after quiet minutes that calibrate everything.
+private let start: TimeInterval = 4 * minute
 
 @Suite struct ConnectionWatchTests {
 
@@ -214,18 +228,18 @@ private let minute: TimeInterval = 60
 
     @Test(arguments: [false, true]) func anOutageHasItsRealStartAndEnd(onBattery: Bool) throws {
         let day = Day(onBattery: onBattery)
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.network = Day.dead
-        day.play(until: 12 * minute)
+        day.play(until: start + 120)
         day.network = .init()
-        day.play(until: 30 * minute)
+        day.play(until: start + 420)
         // From the first lost ping to the first answered one. Both are known only later.
-        let start = try #require(day.round(from: 600)), end = try #require(day.answer(from: 720))
-        #expect(day.hasOutages((start, end, .internet)), "\(day.outages)")
-        #expect(start < 611 && end < 731)
-        #expect(day.points(660..<705).count == 3)
-        #expect(day.points(660..<705).allSatisfy { $0.health == 0 && $0.loss == 1 && $0.latencyMs == nil && $0.rssi == -60 })
-        #expect(day.points(900..<1800).allSatisfy { $0.health == 100 && $0.loss == 0 })
+        let first = try #require(day.round(from: start)), last = try #require(day.answer(from: start + 120))
+        #expect(day.hasOutages((first, last, .internet)), "\(day.outages)")
+        #expect(first < start + 11 && last < start + 131)
+        #expect(day.points(start + 60..<start + 105).count == 3)
+        #expect(day.points(start + 60..<start + 105).allSatisfy { $0.health == 0 && $0.loss == 1 && $0.latencyMs == nil && $0.rssi == -60 })
+        #expect(day.points(start + 300..<start + 420).allSatisfy { $0.health == 100 && $0.loss == 0 })
         #expect(day.alertKinds == [.outage, .recovery])
         #expect(day.alerts.last?.alert.body.contains("2 minutes") == true)
         #expect(day.places.map(\.place) == [.none, .internet, .none])
@@ -233,38 +247,38 @@ private let minute: TimeInterval = 60
 
     @Test func aShortOutageCountsWithoutAnAlert() throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.network = Day.dead
         // Until the outage is confirmed.
-        while day.outages.isEmpty, day.probes.now < 11 * minute { day.play(for: 1) }
+        while day.outages.isEmpty, day.probes.now < start + 60 { day.play(for: 1) }
         let end = day.probes.now
         day.network = .init()
         day.play(until: 20 * minute)
-        #expect(day.hasOutages((day.round(from: 600), day.answer(from: end), .internet)), "\(day.outages)")
+        #expect(day.hasOutages((day.round(from: start), day.answer(from: end), .internet)), "\(day.outages)")
         #expect(day.alertLog == [])
     }
 
     @Test func namesThatFailAreAnOutageAlthoughPingsAnswer() throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.network.namesResolve = false
-        day.play(until: 15 * minute)
+        day.play(until: start + 120)
         day.network.namesResolve = true
-        day.play(until: 25 * minute)
+        day.play(until: start + 180)
         // The first round of website checks that failed, and the first one that loaded.
-        let start = try #require(day.probes.websiteRounds.first { $0 >= 600 })
-        let end = try #require(day.probes.websiteRounds.first { $0 >= 900 })
-        #expect(day.hasOutages((start, end, .dns)), "\(day.outages)")
-        #expect(day.points(630..<900).allSatisfy { $0.health == 0 && $0.loss == 0 && $0.latencyMs == 20 })
+        let failed = try #require(day.probes.websiteRounds.first { $0 >= start })
+        let loaded = try #require(day.probes.websiteRounds.first { $0 >= start + 120 })
+        #expect(day.hasOutages((failed, loaded, .dns)), "\(day.outages)")
+        #expect(day.points(start + 30..<start + 120).allSatisfy { $0.health == 0 && $0.loss == 0 && $0.latencyMs == 20 })
         #expect(day.alertKinds == [.outage, .recovery])
     }
 
     @Test func websitesThatHangDateTheOutageFromTheirStart() throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.network.websites = .silent
-        day.play(until: 12 * minute)
-        let failed = try #require(day.probes.websiteRounds.first { $0 >= 601 })
+        day.play(until: start + 60)
+        let failed = try #require(day.probes.websiteRounds.first { $0 >= start + 1 })
         try #require(day.outages.count == 1)
         // Two seconds until the second site starts, and eight until it gives up.
         #expect(abs(day.outages[0].start - (failed - 10)) < 0.01)
@@ -272,14 +286,14 @@ private let minute: TimeInterval = 60
 
     @Test func aLostLinkIsAnOutage() throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.loseLink()
-        day.play(until: 12 * minute)
+        day.play(until: start + 120)
         day.joinAgain()
-        day.play(until: 20 * minute)
-        #expect(day.hasOutages((600, day.answer(from: 720), .offline)), "\(day.outages)")
-        #expect(day.points(615..<720).count == 7)
-        #expect(day.points(615..<720).allSatisfy { $0.health == 0 && $0.loss == 1 && $0.rssi == nil })
+        day.play(until: start + 180)
+        #expect(day.hasOutages((start, day.answer(from: start + 120), .offline)), "\(day.outages)")
+        #expect(day.points(start + 15..<start + 120).count == 7)
+        #expect(day.points(start + 15..<start + 120).allSatisfy { $0.health == 0 && $0.loss == 1 && $0.rssi == nil })
         #expect(day.alertKinds == [.outage, .recovery])
         #expect(day.alerts.first?.alert.title == "No network connection")
         #expect(day.places.map(\.place).contains(.offline))
@@ -287,63 +301,104 @@ private let minute: TimeInterval = 60
 
     @Test(arguments: [3.0, 8]) func aLinkThatIsBackAtOnceIsAShortOutage(length: TimeInterval) throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.loseLink()
         day.play(for: length)
         day.joinAgain()
-        day.play(until: 20 * minute)
-        #expect(day.hasOutages((600, day.answer(from: 600 + length), .offline)), "\(day.outages)")
+        day.play(until: start + 60)
+        #expect(day.hasOutages((start, day.answer(from: start + length), .offline)), "\(day.outages)")
         #expect(day.alertLog == [])
     }
 
     /// The radio and the link are read at different moments, so either can be the first.
     @Test(arguments: [0.0, 2, 4]) func wiFiSwitchedOffIsNoOutage(delay: TimeInterval) {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.loseLink(radio: delay == 0 ? .off : .notJoined)
         day.play(for: delay)
         day.radio = .off
         day.readRadio()
-        day.play(until: 20 * minute)
+        day.play(until: start + 300)
         #expect(day.places.last?.place == .offline)
-        #expect(day.points(615..<1200).count == 0)
+        #expect(day.points(start + 15..<start + 300).count == 0)
         day.joinAgain()
-        day.play(until: 30 * minute)
+        day.play(until: start + 480)
         #expect(day.events == [] && day.alertLog == [])
-        #expect(day.points(1260..<1800).allSatisfy { $0.health == 100 && $0.loss == 0 })
+        #expect(day.points(start + 360..<start + 480).allSatisfy { $0.health == 100 && $0.loss == 0 })
+    }
+
+    @Test func aRadioThatDoesNotAnswerDelaysTheVerdict() {
+        let day = Day()
+        day.play(until: start)
+        day.radioIsSilent = true
+        day.loseLink()
+        day.play(for: 20)
+        #expect(day.events == [])
+        day.radioIsSilent = false
+        day.radio = .off
+        day.play(for: 60)
+        #expect(day.events == [])
+    }
+
+    @Test func anOutageAfterWiFiWasOffBeginsWithTheNewLink() throws {
+        let day = Day()
+        day.play(until: start)
+        day.loseLink(radio: .off)
+        day.play(until: start + 120)
+        day.joinAgain()
+        day.network = Day.dead
+        day.play(until: start + 240)
+        try #require(day.outages.count == 1)
+        #expect((start + 120...start + 135).contains(day.outages[0].start))
+    }
+
+    @Test func aLinkThatIsBackWithoutWebsitesIsTwoOutages() throws {
+        let day = Day()
+        day.play(until: start)
+        day.loseLink()
+        day.play(for: 30)
+        day.joinAgain()
+        day.network.websites = .silent
+        day.play(for: 60)
+        try #require(day.outages.count == 2)
+        #expect(day.outages[0].start == start && day.outages[0].location == .offline)
+        let end = try #require(day.outages[0].end)
+        #expect((start + 30...start + 40).contains(end))
+        // It begins with the first check that began after the pings had answered.
+        #expect((end...end + 15).contains(day.outages[1].start) && day.outages[1].end == nil)
     }
 
     @Test func aRoamIsNotANewNetwork() throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.network.pings = .silent
         day.play(for: 4)
         day.roam(to: "02:00:00:00:00:02")
         day.network.pings = .works
-        day.play(until: 20 * minute)
+        day.play(until: start + 120)
         try #require(day.events.count == 1)
         guard case .roam(let roam) = day.events[0] else { Issue.record("\(day.events)"); return }
         #expect(roam.toBSSID == "02:00:00:00:00:02")
-        let loss = day.points(600..<630).compactMap(\.loss).max() ?? 0
+        let loss = day.points(start..<start + 30).compactMap(\.loss).max() ?? 0
         #expect(loss > 0.1 && loss < 0.6)
-        #expect(day.points(570..<700).allSatisfy { $0.health != nil })
+        #expect(day.points(start - 30..<start + 100).allSatisfy { $0.health != nil })
         #expect(day.alertLog == [])
         #expect(!day.places.map(\.place).contains(.offline))
     }
 
     @Test func aNetworkThatBlocksPingsHasLatencyAndNoLoss() throws {
         let day = Day(network: .init(pings: .silent))
-        day.play(until: 20 * minute)
+        day.play(until: start)
         #expect(day.events == [] && day.alertLog == [])
-        #expect(day.points(60..<1185).allSatisfy { $0.latencyMs == 60 && $0.loss == nil && $0.health == 100 })
+        #expect(day.points(60..<start - 15).allSatisfy { $0.latencyMs == 60 && $0.loss == nil && $0.health == 100 })
         day.network = Day.dead
-        day.play(until: 25 * minute)
+        day.play(until: start + 180)
         day.network = .init(pings: .silent)
-        day.play(until: 30 * minute)
+        day.play(until: start + 240)
         try #require(day.outages.count == 1)
-        #expect((1190...1210).contains(day.outages[0].start))
-        #expect((1500...1512).contains(try #require(day.outages[0].end)))
-        #expect(day.points(1260..<1485).allSatisfy { $0.latencyMs == nil && $0.loss == 1 && $0.health == 0 })
+        #expect((start - 10...start + 10).contains(day.outages[0].start))
+        #expect((start + 180...start + 192).contains(try #require(day.outages[0].end)))
+        #expect(day.points(start + 60..<start + 165).allSatisfy { $0.latencyMs == nil && $0.loss == 1 && $0.health == 0 })
     }
 
     @Test(arguments: [2.0, 8]) func anotherNetworkIsAChangeAndNoOutage(gap: TimeInterval) {
@@ -351,86 +406,100 @@ private let minute: TimeInterval = 60
         other.network = "Other Example"
         other.bssid = "02:00:00:00:00:09"
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.loseLink()
         day.play(for: gap)
         day.joinAgain(other)
-        day.play(until: 20 * minute)
-        #expect(day.events == [.networkChanged(at: Day.launch.addingTimeInterval(600 + gap), name: "Other Example")])
+        day.play(until: start + 120)
+        #expect(day.events == [.networkChanged(at: Day.launch.addingTimeInterval(start + gap), name: "Other Example")])
         #expect(day.alertLog == [])
         // Without Location access macOS gives no name, and then none is invented.
         var unnamed = Day.home
         unnamed.network = PortName.wifi; unnamed.bssid = nil; unnamed.router = "198.51.100.1"
         day.move(to: unnamed)
-        #expect(day.events.last == .networkChanged(at: Day.launch.addingTimeInterval(1200), name: nil))
+        #expect(day.events.last == .networkChanged(at: Day.launch.addingTimeInterval(start + 120), name: nil))
     }
 
     @Test func sleepInAnOutageDoesNotEndIt() throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.network = Day.dead
-        day.play(until: 12 * minute)
+        day.play(until: start + 120)
         day.sleep(for: 60 * minute)
+        let woke = start + 120 + 60 * minute
         day.network = .init()
-        day.play(for: 10 * minute)
-        #expect(day.hasOutages((day.round(from: 600), day.answer(from: 72 * minute), .internet)), "\(day.outages)")
-        #expect(day.points(12 * minute..<72 * minute - 15).count == 0)
+        day.play(for: 120)
+        #expect(day.hasOutages((day.round(from: start), day.answer(from: woke), .internet)), "\(day.outages)")
+        #expect(day.points(start + 120..<woke - 15).count == 0)
         #expect(day.alertKinds == [.outage, .recovery])
         #expect(day.alerts.last?.alert.body.contains("at least") == true)
     }
 
     @Test func sleepIsNoOutage() {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         // The last pings before the sleep are never answered, and Wi-Fi needs a while afterwards.
         day.network = Day.dead
         day.play(for: 2)
-        day.sleep(for: 60 * minute)
+        day.sleep(for: 60 * minute, work: 60)
+        #expect(day.points(start + 10..<start + 60 * minute).count == 0)
         day.loseLink()
         day.play(for: 40)
         day.joinAgain()
-        day.play(for: 10 * minute)
+        day.play(for: 120)
         #expect(day.events == [] && day.alertLog == [])
         #expect(day.points.allSatisfy { ($0.loss ?? 0) == 0 && ($0.health ?? 100) == 100 })
     }
 
     @Test func aSpeedTestIsNotCounted() throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.rssi = -82
         day.play(for: 200)
         let place = day.places.last?.place
         day.speedTest(for: 40)
         #expect(day.places.last?.place == place)
         // The signal is still read, but nothing else is measured.
-        #expect(day.points(810..<825).allSatisfy { $0.latencyMs == nil && $0.loss == nil && $0.health == nil && $0.rssi == -82 })
+        #expect(day.points(start + 210..<start + 225).allSatisfy { $0.latencyMs == nil && $0.loss == nil && $0.health == nil && $0.rssi == -82 })
         #expect(day.alertLog == [])
-        day.play(for: 10 * minute)
+        day.play(for: 3 * minute)
         #expect(day.alertKinds == [.weakWiFi])
         // Five minutes of weak signal, and the 40 seconds of the test on top.
-        #expect((938...952).contains(try #require(day.alerts.first).at))
+        #expect((start + 338...start + 352).contains(try #require(day.alerts.first).at))
         #expect(day.events == [])
     }
 
-    @Test func aSpeedTestDoesNotEndAnOutage() throws {
+    /// After the test the last failed website check is too old to count, and no new one has ended.
+    @Test(arguments: [0.0, 3, 6, 9]) func aSpeedTestDoesNotEndAnOutage(later: TimeInterval) throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.network = Day.dead
-        day.play(until: 11 * minute)
+        day.play(until: start + 60 + later)
         day.speedTest(for: 20)
-        day.play(until: 13 * minute)
+        day.play(until: start + 150)
         day.network = .init()
-        day.play(until: 20 * minute)
-        #expect(day.hasOutages((day.round(from: 600), day.answer(from: 780), .internet)), "\(day.outages)")
+        day.play(until: start + 210)
+        #expect(day.hasOutages((day.round(from: start), day.answer(from: start + 150), .internet)), "\(day.outages)")
+    }
+
+    /// Without a link no result follows the test, and the lost link must still be noticed.
+    @Test func aLinkLostDuringASpeedTestIsAnOutage() {
+        let day = Day()
+        day.play(until: start)
+        day.speedTest(for: 10) { day.loseLink() }
+        day.play(until: start + 60)
+        day.joinAgain()
+        day.play(until: start + 120)
+        #expect(day.hasOutages((start + 5, day.answer(from: start + 60), .offline)), "\(day.outages)")
     }
 
     @Test func aStartWithoutANetworkIsNoOutage() {
         let day = Day(identity: Day.offline, radio: .notJoined, network: .init(pings: .refused, websites: .refused, https: .refused))
-        day.play(for: 10 * minute)
+        day.play(for: 3 * minute)
         #expect(day.points.count == 0)
         #expect(day.places.last?.place == .offline)
         day.joinAgain()
-        day.play(for: 10 * minute)
+        day.play(for: 2 * minute)
         #expect(day.events == [] && day.alertLog == [])
         #expect(day.places.last?.place == FaultLocation.none)
     }
@@ -438,11 +507,11 @@ private let minute: TimeInterval = 60
     @Test func aLoginPageBeforeTheFirstWebsiteIsNoOutage() {
         let page = ProbeSimulation.Network(pings: .silent, websites: .refused, https: .refused, portal: .portal)
         let day = Day(network: page)
-        day.play(for: 5 * minute)
+        day.play(for: 3 * minute)
         #expect(day.places.last?.place == .loginPage)
         #expect(day.alertKinds == [.outage])
         day.network = .init()
-        day.play(for: 10 * minute)
+        day.play(for: 2 * minute)
         #expect(day.events == [])
         #expect(day.alertKinds == [.outage, .recovery])
     }
@@ -451,28 +520,27 @@ private let minute: TimeInterval = 60
 
     @Test func theFirstPingAfterAnOutageIsNotItsEndIfWebsitesStillFail() throws {
         let day = Day()
-        day.play(until: 10 * minute)
+        day.play(until: start)
         day.network = Day.dead
-        day.play(until: 12 * minute)
+        day.play(until: start + 60)
         day.network = .init(namesResolve: false)
-        day.play(until: 13 * minute)
+        day.play(until: start + 120)
         day.network = .init()
-        day.play(until: 20 * minute)
-        let loaded = day.probes.websiteRounds.first { $0 >= 780 }
-        #expect(day.hasOutages((day.round(from: 600), loaded, .internet)), "\(day.outages)")
+        day.play(until: start + 180)
+        let loaded = day.probes.websiteRounds.first { $0 >= start + 120 }
+        #expect(day.hasOutages((day.round(from: start), loaded, .internet)), "\(day.outages)")
     }
 
     @Test func aSecondOutageDoesNotBeginInTheFirst() throws {
         let day = Day()
-        day.play(until: 10 * minute)
-        for start in [600.0, 780] {
-            day.play(until: start)
+        for begin in [start, start + 150] {
+            day.play(until: begin)
             day.network = Day.dead
-            day.play(until: start + 60)
+            day.play(until: begin + 60)
             day.network = .init()
         }
-        day.play(until: 20 * minute)
-        #expect(day.hasOutages((day.round(from: 600), day.answer(from: 660), .internet),
-                               (day.round(from: 780), day.answer(from: 840), .internet)), "\(day.outages)")
+        day.play(until: start + 270)
+        #expect(day.hasOutages((day.round(from: start), day.answer(from: start + 60), .internet),
+                               (day.round(from: start + 150), day.answer(from: start + 210), .internet)), "\(day.outages)")
     }
 }
