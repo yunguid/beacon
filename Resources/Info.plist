@@ -31,8 +31,8 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Based on NetMenu, Copyright © 2026 Nikita Sokolsky (MIT License)</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Checks your router to measure local network health separately from internet health.</string>
+	<string>Beacon checks the connection to your router. With this it can tell a Wi-Fi problem from an internet problem.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>Reads the current Wi-Fi network name and access point (SSID/BSSID) to tag network statistics.</string>
+	<string>macOS gives the name and the access point of your Wi-Fi network only to apps with this access. Beacon does not look up your location.</string>
 </dict>
 </plist>
