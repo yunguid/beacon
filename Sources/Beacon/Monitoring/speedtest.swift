@@ -71,10 +71,12 @@ final class ByteBudget: @unchecked Sendable {
         lock.lock(); cap = max(cap, newLimit); lock.unlock()
     }
 
-    /// Up to `want` bytes, or 0 if fewer than `minimum` remain.
-    func reserve(_ want: Int, minimum: Int) -> Int {
+    /// Up to `want` bytes, or 0 if fewer than `minimum` remain. Never a size in `avoided`: more than that
+    /// if the limit allows it, else less.
+    func reserve(_ want: Int, minimum: Int, avoiding avoided: Range<Int> = 0..<0) -> Int {
         lock.lock(); defer { lock.unlock() }
-        let grant = min(want, cap - reserved)
+        var grant = min(avoided.contains(want) ? avoided.upperBound : want, cap - reserved)
+        if avoided.contains(grant) { grant = avoided.lowerBound - 1 }
         guard grant >= minimum, grant > 0 else { return 0 }
         reserved += grant
         return grant
@@ -181,14 +183,36 @@ struct ThroughputMeter {
         return r.isFinite && r >= 0 ? r : nil
     }
 
+    /// A stretch of the phase, and its bytes per second.
+    typealias Stretch = (rate: Double, from: TimeInterval, to: TimeInterval)
+
     /// The stretch with half of the bytes that took the least time. Neither the ramp at the start nor a
     /// request that stalls at the end can spoil it.
-    func fastestHalf() -> (rate: Double, from: TimeInterval, to: TimeInterval)? {
+    func fastestHalf() -> Stretch? {
         let half = total / 2
-        return stride(from: 0, through: total - half, by: max(1, (total - half) / 20)).compactMap { skipped in
+        return stride(from: 0, through: total - half, by: max(1, (total - half) / 20)).compactMap { skipped -> Stretch? in
             guard let from = time(reaching: skipped), let to = time(reaching: skipped + half), to - from >= 0.001 else { return nil }
             return (Double(half) / (to - from), from, to)
-        }.max { $0.0 < $1.0 }
+        }.max { $0.rate < $1.rate }
+    }
+
+    /// The stretch that counts for the result of a phase. `budgetSpentAt`: when the first connection found no
+    /// budget left. From then on the connections drain.
+    func measured(ended: TimeInterval, budgetSpentAt: TimeInterval?, warmup: TimeInterval, config: SpeedTestConfig) -> Stretch? {
+        guard let first = firstByteAt, let last = lastByteAt else { return nil }
+        let end = min(last, complete(at: ended), budgetSpentAt ?? .infinity)
+        guard end - first >= config.shortPhase,
+              // Start after warmup, but no later than the point where half of the bytes had arrived.
+              let byHalf = time(reaching: Int(cumulative(at: end) * config.latestWarmupShare)) else { return fastestHalf() }
+        let start = min(first + warmup, byHalf)
+        return rate(from: start, to: end).map { ($0, start, end) } ?? fastestHalf()
+    }
+
+    /// The first half of the bytes in this stretch took longer than the second half, by more than `tolerance`.
+    func isClimbing(in stretch: Stretch, tolerance: Double) -> Bool {
+        let half = (cumulative(at: stretch.from) + cumulative(at: stretch.to)) / 2
+        guard let middle = time(reaching: Int(half)) else { return true }
+        return middle - stretch.from > (stretch.to - middle) * (1 + tolerance)
     }
 
     /// Four overlapping windows of `window` seconds, spanning the last 2 × `window` before `now`,
@@ -406,6 +430,7 @@ enum SpeedTest {
         let baseTarget = direction == .upload ? config.uploadRequestTarget : config.requestTarget
         let requestTarget = min(config.maxRequestTarget, max(baseTarget, 6 * rtt))
         let warmup = min(config.maxWarmup, max(config.warmup, 4 * rtt))
+        let avoided = direction == .download ? config.refusedDownloads : 0..<0
         let began = now()
         var result = SpeedPhaseResult(direction: direction)
 
@@ -450,8 +475,10 @@ enum SpeedTest {
                 while true {
                     st.lock.lock(); let stopping = st.stop; st.lock.unlock()
                     if stopping { return }
-                    var granted = budget.reserve(size, minimum: config.minRequest)
-                    if granted == 0, tryExtend() { granted = budget.reserve(size, minimum: config.minRequest) }
+                    var granted = budget.reserve(size, minimum: config.minRequest, avoiding: avoided)
+                    if granted == 0, tryExtend() {
+                        granted = budget.reserve(size, minimum: config.minRequest, avoiding: avoided)
+                    }
                     guard granted > 0 else {
                         st.lock.lock()
                         st.budgetExhausted = true
@@ -579,29 +606,13 @@ enum SpeedTest {
         result.bytes = meter.total
         result.streams = streams
         result.elapsed = now() - began
-        if let first = meter.firstByteAt, let lastByte = meter.lastByteAt {
-            // Exclude the drain after the budget ran out.
-            let end = min(lastByte, meter.complete(at: ended), exhaustedAt ?? .infinity)
-            // Start after warmup, but no later than the point where half of the measured bytes
-            // had arrived, so a phase that spent its budget during ramp-up is still measured on
-            // its faster, later half.
-            let byHalf = meter.time(reaching: Int(meter.cumulative(at: end) * config.latestWarmupShare))
-            let start = min(first + warmup, byHalf ?? .infinity)
-            let afterWarmup = meter.rate(from: start, to: end).map { (rate: $0, from: start, to: end) }
-            if let measured = (end - first < config.shortPhase ? nil : afterWarmup) ?? meter.fastestHalf(), measured.rate > 0 {
-                result.mbps = measured.rate * 8 / 1e6
-                result.seconds = measured.to - measured.from
-                // Out of budget before the rate settled: a lower bound if it was still climbing, or if requests
-                // were still so short that it could not show.
-                if exhausted, !result.stable {
-                    let bytes = (meter.cumulative(at: measured.from) + meter.cumulative(at: measured.to)) / 2
-                    if areLongEnough(durations), let middle = meter.time(reaching: Int(bytes)),
-                       let early = meter.rate(from: measured.from, to: middle), let late = meter.rate(from: middle, to: measured.to) {
-                        result.budgetLimited = late > early * (1 + config.climbTolerance)
-                    } else {
-                        result.budgetLimited = true
-                    }
-                }
+        if let measured = meter.measured(ended: ended, budgetSpentAt: exhaustedAt, warmup: warmup, config: config), measured.rate > 0 {
+            result.mbps = measured.rate * 8 / 1e6
+            result.seconds = measured.to - measured.from
+            // Out of budget before the rate settled: a lower bound if it was still climbing, or if requests
+            // were still so short that it could not show.
+            if exhausted, !result.stable {
+                result.budgetLimited = !areLongEnough(durations) || meter.isClimbing(in: measured, tolerance: config.climbTolerance)
             }
         }
         let steadyLoaded = loaded.filter { $0.at >= (steadyFrom ?? 0) }.map(\.ms)
@@ -627,6 +638,7 @@ enum SpeedTest {
         case SpeedTestError.networkChanged: return "network changed"
         case SpeedTestError.cancelled: return "cancelled"
         case SpeedTestError.stalled: return "no data received"
+        case SpeedTestError.httpStatus(429): return "too many tests, try again later"
         case SpeedTestError.httpStatus(let status): return "server HTTP \(status)"
         case let error as URLError:
             switch error.code {

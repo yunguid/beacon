@@ -18,8 +18,8 @@ jobs:
       # GitHub sometimes has no free Mac of one kind. The other one still gives a result.
       fail-fast: false
       matrix:
-        # `xcode-27` is GitHub's name for its Macs with macOS 27.
-        os: [macos-15, macos-26, xcode-27]
+        # `xcode-27` is GitHub's name for its Macs with macOS 27. The app is built for Intel too.
+        os: [macos-15, macos-26, macos-26-intel, xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -35,8 +35,8 @@ jobs:
       # Each step runs even if the one before it failed, so one run shows every problem.
       - run: make test-build
         if: ${{ !cancelled() }}
-      - run: make app ARCHS=arm64
+      - run: make app ARCHS=$(uname -m)
         if: ${{ !cancelled() }}
-      - run: make launch-check ARCHS=arm64
+      - run: make launch-check ARCHS=$(uname -m)
         if: ${{ !cancelled() }}
         timeout-minutes: 5

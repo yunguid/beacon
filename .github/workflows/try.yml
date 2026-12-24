@@ -377,6 +377,19 @@ jobs:
           make -C ../old app ARCHS=arm64 & make app ARCHS=arm64; wait
       - run: bash try/timeline.sh
         timeout-minutes: 20
+  after:
+    if: contains(github.event.head_commit.message, '[after]')
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 try/trace.py . && make app ARCHS=arm64
+      - run: bash try/timeline.sh
+        env:
+          KINDS: new newlow
+          LINES_TO_TRY: 100 5 0,50 5 0,100 50 0,300 5 0
   headers:
     if: contains(github.event.head_commit.message, '[headers]')
     runs-on: ubuntu-latest
