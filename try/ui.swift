@@ -7,17 +7,24 @@ let args = Array(CommandLine.arguments.dropFirst())
 
 func post(_ event: CGEvent?) { event?.post(tap: .cghidEventTap); usleep(40_000) }
 func click(_ point: CGPoint) {
-    post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
-    usleep(200_000)
-    post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left))
-    post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left))
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+        event?.flags = []
+        post(event)
+        if type == .mouseMoved { usleep(200_000) }
+    }
 }
 func key(_ code: CGKeyCode, _ flags: CGEventFlags) {
     for down in [true, false] {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
-        event?.flags = flags
+        event?.flags = down ? flags : []
         post(event)
     }
+    guard !flags.isEmpty else { return }
+    // Without this the key counts as held, and the next click would be a Command-click.
+    let release = CGEvent(keyboardEventSource: nil, virtualKey: 55, keyDown: false)
+    release?.type = .flagsChanged; release?.flags = []
+    post(release)
 }
 func type(_ text: String) {
     for character in text {

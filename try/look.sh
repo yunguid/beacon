@@ -9,7 +9,7 @@ seen=0
 say() { echo; echo "=== $(date -u +%T) $*"; }
 news() { # the new lines of the log
   local n; n=$(wc -l < "$log" 2>/dev/null || echo 0)
-  sed -n "$((seen + 1)),${n}p" "$log" 2>/dev/null | cut -c1-330 | grep -v "recalled" | tail -n "${1:-60}" | sed 's/^/LOG /'
+  sed -n "$((seen + 1)),${n}p" "$log" 2>/dev/null | cut -c1-330 | grep -v -E "recalled|\[probe\] (target|router|website |portal|websites .*true)" | tail -n "${1:-90}" | sed 's/^/LOG /'
   seen=$n
 }
 send() { # a picture, as text in the log of this job
@@ -59,6 +59,9 @@ for i in 1 2 3; do $ui press "Allow While Using App" "Allow Once" "Allow" "OK"; 
 sleep 12
 screen permissions
 news
+say "why notifications are allowed or not"
+codesign -dvv Beacon.app 2>&1 | grep -E "Identifier|Signature|Authority|TeamIdentifier"
+log show --last 90s --style compact --predicate '(process == "usernoted" OR process == "NotificationCenter" OR process == "UserNotificationCenter" OR process == "Beacon") AND (eventMessage CONTAINS[c] "beacon" OR eventMessage CONTAINS[c] "authoriz")' 2>/dev/null | cut -c1-300 | head -n 60
 
 say "the menu bar and the menu"
 $ui item Beacon
