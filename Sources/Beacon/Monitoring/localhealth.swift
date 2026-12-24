@@ -5,14 +5,20 @@ import Foundation
 struct LocalHealthTracker {
     let config: HealthConfig
     init(config: HealthConfig = Configuration.health) { self.config = config }
-    private struct Sample { var health: HealthSample; var method: LocalProbeMethod }
+    /// Set this to the probe interval of the current activity level. A reset keeps it.
+    var probeInterval = Configuration.monitoring.probeInterval
+    private struct Sample { var health: HealthSample; var method: LocalProbeMethod; var interval: TimeInterval }
     private var samples: [Sample] = []
     private var hasAnswered = false
     private(set) var method: LocalProbeMethod = .icmp
     private var settleUntil: TimeInterval?
     private(set) var unavailableReason: String?
 
-    mutating func reset() { self = LocalHealthTracker(config: config) }
+    mutating func reset() {
+        let interval = probeInterval
+        self = LocalHealthTracker(config: config)
+        probeInterval = interval
+    }
     mutating func settle(at now: TimeInterval = HealthTracker.now()) {
         settleUntil = now + config.settleLimit
     }
@@ -21,7 +27,7 @@ struct LocalHealthTracker {
         if self.method != method {
             unavailableReason = nil; self.method = method
         }
-        samples.removeAll { at - $0.health.at > config.window }
+        samples = zip(samples, ages(now: at)).filter { $1 <= config.window }.map(\.0)
         let ms: Double?
         switch outcome {
         case .unmeasured:
@@ -36,14 +42,27 @@ struct LocalHealthTracker {
         }
         unavailableReason = hasAnswered ? nil : "router not responding to probes"
         samples.append(Sample(health: HealthSample(at: at, ms: ms, source: .icmp,
-                                    targets: [ms.map { .wan($0) } ?? .noReply], internet: .unknown), method: method))
+                                    targets: [ms.map { .wan($0) } ?? .noReply], internet: .unknown), method: method,
+                              interval: probeInterval))
+    }
+
+    /// Slower probing must not make one lost reply weigh more; see `ProbeAge`.
+    private func ages(now: TimeInterval) -> [TimeInterval] {
+        ProbeAge.ages(of: samples.map { .init(at: $0.health.at, interval: $0.interval, failed: $0.health.ms == nil) },
+                      now: now, interval: probeInterval)
     }
 
     func report(now: TimeInterval = HealthTracker.now()) -> HealthReport? {
         guard hasAnswered else { return nil }
-        let current = samples.filter { now - $0.health.at <= config.window && $0.health.at <= now + 1 }
+        let current = zip(samples, ages(now: now)).compactMap { sample, age -> Sample? in
+            guard age <= config.window, age >= -1 else { return nil }
+            var sample = sample
+            sample.health.at = now - age
+            return sample
+        }
         guard var report = Health.evaluate(current.map(\.health), now: now, config: config) else { return nil }
         // Loss spans method changes; delay statistics only compare the current protocol.
+        guard current.contains(where: { $0.method != method }) else { return report }
         let delays = current.filter { $0.method == method }.map(\.health)
         report.latencyMs = Health.latencyMs(delays, now: now, config: config)
         report.jitterMs = Health.jitterMs(delays, now: now, config: config)

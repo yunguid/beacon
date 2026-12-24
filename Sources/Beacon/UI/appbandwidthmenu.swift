@@ -7,6 +7,9 @@ struct TopBandwidthApps {
     static let maxApps = 3
     let apps: [AppBandwidthUsage]
     let totalBytes: Double
+    /// Names as the row shows them. Fitting one means measuring text, so it happens once per
+    /// sample instead of on every redraw.
+    private let names: String
 
     init(_ snapshot: AppBandwidthSnapshot) {
         let valid = snapshot.apps.filter {
@@ -35,6 +38,7 @@ struct TopBandwidthApps {
         let attributed = ranked.reduce(0) { $0 + $1.downBytes + $1.upBytes }
         totalBytes = max(snapshot.totalBytes.isFinite ? snapshot.totalBytes : 0, attributed)
         apps = Self.coveringPrefix(ranked, total: totalBytes) { $0.downBytes + $0.upBytes }
+        names = apps.map { Self.menuName($0.name) }.joined(separator: ", ")
     }
 
     /// Shared coverage policy for traffic and connection consumers.
@@ -62,7 +66,6 @@ struct TopBandwidthApps {
         guard !apps.isEmpty else {
             return .row(.topApps, value: totalBytes > 0 ? "no attributed traffic" : "no traffic", context: context)
         }
-        let names = apps.map { Self.menuName($0.name) }.joined(separator: ", ")
         // Round down so 79.9% never appears to have reached the 80% target.
         return .row(.topApps, value: names, qualifier: " (~\(Int(floor(share * 100)))%)", context: context)
     }
@@ -105,6 +108,8 @@ struct AppBandwidthDisplay {
     private var sampledAt: TimeInterval?
     private var failures = 0
     private var restarting = false
+    private var openedAt: TimeInterval?
+    private var awaitsFirstSample = false
     private var published = MenuReadout.row(.topApps, value: "measuring…")
     private var publishedAt: TimeInterval?
 
@@ -117,6 +122,8 @@ struct AppBandwidthDisplay {
                 sampledAt = at
                 failures = 0
                 restarting = false
+                if awaitsFirstSample { publishedAt = nil }
+                awaitsFirstSample = false
                 return
             }
         }
@@ -131,6 +138,15 @@ struct AppBandwidthDisplay {
             last = nil
             self.sampledAt = nil
         }
+    }
+
+    /// The menu opens. Nothing was sampled while it was closed, so the last list can be hours
+    /// old. It stays, marked as old, until the first new sample, which then shows at once.
+    mutating func menuOpened(at: TimeInterval) {
+        failures = 0
+        openedAt = at
+        awaitsFirstSample = true
+        publishedAt = nil
     }
 
     /// Gate every visible change, including retry/recovery labels, to the same ten-second cadence.
@@ -151,7 +167,8 @@ struct AppBandwidthDisplay {
     private func currentReadout(at: TimeInterval) -> MenuReadout {
         if let last, let sampledAt {
             let age = at - sampledAt
-            guard age >= 0, age <= config.appRetainFor else { return .row(.topApps, value: "unavailable") }
+            let missedFor = at - max(sampledAt, openedAt ?? sampledAt)
+            guard age >= 0, missedFor <= config.appRetainFor else { return .row(.topApps, value: "unavailable") }
             if restarting || failures > 0 || age > config.appFreshFor {
                 return last.readout(stale: true)
             }

@@ -19,8 +19,8 @@ struct LocalProbeResult {
     var outcome: Latency.PingOutcome
 }
 
-/// Owns active measurements and preferred-protocol trials. Poll once per second;
-/// active samples retain their three-second cadence and trials never enter health history.
+/// Owns active measurements and preferred-protocol trials. Poll at every wake, up to once per
+/// second; active samples keep the interval they are given and trials never enter health history.
 /// All socket work stays on the caller's worker, with no sleeps or queued bursts.
 final class LocalProbeSession {
     private let config: MonitoringConfig
@@ -35,7 +35,7 @@ final class LocalProbeSession {
     private var selected: LocalProbeMethod?
     private var failures = 0
     private var nextDiscovery: TimeInterval = 0
-    private var nextMeasurement: TimeInterval = 0
+    private var lastMeasurement: TimeInterval?
     private struct Retry {
         var next: TimeInterval
         var attempt = 0
@@ -47,23 +47,25 @@ final class LocalProbeSession {
     private func prepare(_ router: LocalRouter, epoch: Int) {
         if self.router != router || self.epoch != epoch {
             self.router = router; self.epoch = epoch
-            selected = nil; failures = 0; nextDiscovery = 0; nextMeasurement = 0
+            selected = nil; failures = 0; nextDiscovery = 0; lastMeasurement = nil
             retries.removeAll(); probation = nil
         }
     }
 
-    /// The live scheduler calls this on its one-second tick. Only active measurements
-    /// are returned; confirmation probes can run on intervening ticks.
-    func poll(_ router: LocalRouter, epoch: Int = 0, now: TimeInterval = HealthTracker.now(),
+    /// Only active measurements are returned; confirmation probes can run on the polls between
+    /// them. `interval` is the current spacing of measurements, normally `probeInterval`.
+    func poll(_ router: LocalRouter, epoch: Int = 0, interval: TimeInterval? = nil, now: TimeInterval = HealthTracker.now(),
               probe: (LocalProbeMethod, LocalRouter) -> Latency.PingOutcome = LocalProtocols.probe) -> LocalProbeResult? {
         lock.lock(); defer { lock.unlock() }
         prepare(router, epoch: epoch)
+        let interval = max(config.probeInterval, interval ?? 0)
         var result: LocalProbeResult?
-        if now >= nextMeasurement {
-            nextMeasurement = now + config.probeInterval
+        // The poll of a wake that came a little early still counts as on time.
+        if lastMeasurement.map({ now - $0 >= interval * (1 - Configuration.wake.earlyShare) }) ?? true {
+            lastMeasurement = now
             result = measureLocked(router, now: now, probe: probe)
         }
-        retryPreferred(router, now: now, probe: probe)
+        retryPreferred(router, interval: interval, now: now, probe: probe)
         return result
     }
 
@@ -137,7 +139,7 @@ final class LocalProbeSession {
         return result
     }
 
-    private func retryPreferred(_ router: LocalRouter, now: TimeInterval,
+    private func retryPreferred(_ router: LocalRouter, interval: TimeInterval, now: TimeInterval,
                                 probe: (LocalProbeMethod, LocalRouter) -> Latency.PingOutcome) {
         guard let active = selected, failures == 0, probation == nil else { return }
         let preferred = LocalProbeMethod.allCases.prefix(while: { $0 != active })
@@ -153,7 +155,8 @@ final class LocalProbeSession {
         if retry.replies >= config.localConfirmationCount {
             retries.removeValue(forKey: candidate)
             select(candidate, now: now)
-            probation = (active, now + config.localProbationInterval)
+            // Slower probing needs longer to see the same number of measurements.
+            probation = (active, now + config.localProbationInterval * interval / config.probeInterval)
         } else {
             retry.next = now + config.localConfirmationInterval
             retries[candidate] = retry

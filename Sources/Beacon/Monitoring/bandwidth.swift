@@ -192,9 +192,14 @@ struct BandwidthTracker {
     static let sampleInterval = Configuration.monitoring.bandwidthSampleInterval
     static let displayInterval = Configuration.monitoring.bandwidthDisplayInterval
     static let maxSampleInterval = Configuration.monitoring.bandwidthMaxSampleInterval
-    /// Peaks are one-second rates. A tick that lands early after a late one spans a fraction of
-    /// a second and can catch a sub-second burst, so it counts toward averages but not peaks.
+    /// A peak is the highest average between two ticks: about one second with the menu open or in
+    /// trouble, and five to seven seconds in the background, where a short burst shows lower. A
+    /// tick that lands early after a late one spans a fraction of a second and can catch a
+    /// sub-second burst, so it counts toward averages but not peaks.
     static let minPeakInterval = Configuration.monitoring.bandwidthMinPeakInterval
+    /// A tick can be late or its read can fail without the Mac having slept. This many planned
+    /// intervals allow one missed tick.
+    static let maxMissedIntervals = 3.0
 
     enum Update: Equatable {
         case sampled
@@ -214,6 +219,9 @@ struct BandwidthTracker {
     private var previousAt: TimeInterval
     private var displayWindow = BandwidthWindow()
     private var displayedAt: TimeInterval
+    /// The longest interval planned since the last good read. After a change to a shorter one,
+    /// the first sample still spans the old wait.
+    private var plannedInterval: TimeInterval = 0
 
     init(counters: Counters? = nil, at: TimeInterval = BandwidthClock.now(), config: MonitoringConfig = Configuration.monitoring) {
         self.config = config
@@ -222,8 +230,11 @@ struct BandwidthTracker {
         displayedAt = at
     }
 
-    mutating func record(_ counters: Counters?, at: TimeInterval) -> Update {
+    /// `interval` is the current time between ticks.
+    mutating func record(_ counters: Counters?, at: TimeInterval,
+                         interval: TimeInterval = BandwidthTracker.sampleInterval) -> Update {
         guard at.isFinite else { return .ignored }
+        plannedInterval = max(plannedInterval, interval)
         // A failed read is not zero traffic. Keep the last good baseline so the next
         // successful read includes bytes and elapsed time across this missed snapshot.
         guard let counters else {
@@ -236,10 +247,11 @@ struct BandwidthTracker {
         }
         let dt = at - previousAt
         let endedAt = previousAt
-        previous = counters; previousAt = at
+        let longest = max(config.bandwidthMaxSampleInterval, plannedInterval * Self.maxMissedIntervals)
+        previous = counters; previousAt = at; plannedInterval = interval
         // Rebase after sleep or an invalid interval. Preserve completed log samples until
         // the caller flushes them, but stop displaying a rate from before the gap.
-        if !dt.isFinite || dt <= 0 || dt > config.bandwidthMaxSampleInterval {
+        if !dt.isFinite || dt <= 0 || dt > longest {
             current = BandwidthRates(); display = BandwidthRates()
             displayWindow = BandwidthWindow(); displayedAt = at
             return .gap(endedAt: endedAt)
@@ -257,7 +269,9 @@ struct BandwidthTracker {
         window.add(current, seconds: dt, minPeakInterval: config.bandwidthMinPeakInterval)
         displayWindow.add(current, seconds: dt, minPeakInterval: config.bandwidthMinPeakInterval)
 
-        if at - displayedAt >= config.bandwidthDisplayInterval {
+        // Publish at the tick closest to the display interval: one that lands a little early
+        // must not leave the old rate on display for another whole tick.
+        if at - displayedAt + interval / 2 >= config.bandwidthDisplayInterval {
             display = displayWindow.average
             displayWindow = BandwidthWindow(); displayedAt = at
             return .displayUpdated
@@ -271,7 +285,9 @@ struct BandwidthTracker {
 
     /// The caller flushes the old connection's log before clearing all measurement state.
     mutating func resetConnection(counters: Counters?, at: TimeInterval) {
+        let planned = plannedInterval
         self = BandwidthTracker(counters: counters, at: at, config: config)
+        plannedInterval = planned
     }
 }
 

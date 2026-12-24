@@ -86,6 +86,17 @@ private func reply(id: UInt16, seq: UInt16, payload: [UInt8]) -> [UInt8] {
         #expect(replies == 64)
     }
 
+    @Test func probesGoOnAfterTheSocketIsReplaced() {
+        let pinger = ICMPPinger()
+        for _ in 0..<3 {
+            guard case .reply(let ms, _) = pinger.ping(resolveIPv4("127.0.0.1")!, timeoutMs: 2000) else {
+                Issue.record("expected a reply"); return
+            }
+            #expect(ms < 50)
+            pinger.replaceSocket()
+        }
+    }
+
     @Test func unansweredProbeIsLostWithinTimeout() {
         // TEST-NET-1 (RFC 5737) is never routed: either no reply or no route, both loss.
         let t0 = Date()

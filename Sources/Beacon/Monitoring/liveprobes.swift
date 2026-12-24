@@ -3,19 +3,109 @@ import Foundation
 /// Each lane owns one outstanding request. Slow work never queues more copies of itself.
 struct ProbeLane {
     private(set) var busy = false
-    private(set) var nextStart: TimeInterval = 0
     private var lastStart: TimeInterval?
+
+    /// The interval counts from the last start, whatever was planned at that time, so a shorter
+    /// one takes effect at once.
     mutating func start(at now: TimeInterval, interval: TimeInterval) -> Bool {
-        guard !busy, now >= nextStart else { return false }
-        busy = true; lastStart = now; nextStart = now + interval
+        guard !busy, lastStart.map({ now - $0 >= interval }) ?? true else { return false }
+        busy = true; lastStart = now
         return true
     }
     mutating func finish() { busy = false }
-    mutating func expedite(interval: TimeInterval = Configuration.monitoring.probeInterval) { nextStart = lastStart.map { $0 + interval } ?? 0 }
-    mutating func resetSchedule() { nextStart = 0; lastStart = nil }
+    mutating func resetSchedule() { lastStart = nil }
+}
+
+struct TroubleConfig: Sendable {
+    /// A failure is a sign of trouble only if the same target answered within this time. Many
+    /// networks block pings, and a target that never answers says nothing about faults.
+    var trustedFor: TimeInterval = 60
+    /// This many targets failing at about the same time means that the link itself loses packets.
+    var linkFailureTargets = 2
+    /// Slow replies or one failing target count as trouble for this long. After that they are how
+    /// this network is, such as a satellite link. They count again after the same time without them.
+    var minorSignLimit: TimeInterval = 60
+}
+
+extension Configuration {
+    /// Which signs return probing to full speed.
+    static let trouble = TroubleConfig()
+}
+
+/// Signs that something is wrong now. They keep probing at full speed, so only a change for the
+/// worse counts. Each sign holds for `troubleProbeDuration`.
+struct TroubleSigns {
+    private struct Series {
+        private var first = -TimeInterval.infinity, last = -TimeInterval.infinity
+
+        mutating func add(at now: TimeInterval, limit: TimeInterval) {
+            if now - last >= limit { first = now }
+            last = now
+        }
+        func holds(at now: TimeInterval, for duration: TimeInterval, limit: TimeInterval) -> Bool {
+            now - last < duration && now - first < limit
+        }
+    }
+
+    private let config: MonitoringConfig
+    private let limits: TroubleConfig
+    private var calibrationEnds = -TimeInterval.infinity
+    private var replies: [String: (ms: Double, at: TimeInterval)] = [:]
+    private var failures: [String: TimeInterval] = [:]
+    private var lost = Series(), slow = Series()
+    private var websitesFailedAt = -TimeInterval.infinity
+    private var loginPageAt = -TimeInterval.infinity
+
+    init(config: MonitoringConfig = Configuration.monitoring, limits: TroubleConfig = Configuration.trouble) {
+        self.config = config; self.limits = limits
+    }
+
+    /// New measurements start at full speed, long enough for a first health score even where the
+    /// HTTPS fallback has to supply it.
+    mutating func calibrate(at now: TimeInterval) {
+        calibrationEnds = now + config.initialFallbackDelay
+            + Double(Configuration.health.minCycles) * config.probeInterval
+    }
+
+    mutating func answered(_ target: String, ms: Double, at now: TimeInterval) {
+        if !RecentTrouble.warnings(ms: ms, previous: replies[target]?.ms, config: config).isEmpty {
+            slow.add(at: now, limit: limits.minorSignLimit)
+        }
+        replies[target] = (ms, now)
+    }
+
+    mutating func failed(_ target: String, at now: TimeInterval) {
+        guard let reply = replies[target], now - reply.at <= limits.trustedFor else { return }
+        failures[target] = now
+        lost.add(at: now, limit: limits.minorSignLimit)
+    }
+
+    /// A round that could not be measured is no sign, and does not end an earlier one either.
+    mutating func websites(_ status: InternetStatus, at now: TimeInterval) {
+        if status != .unknown { websitesFailedAt = status == .unreachable ? now : -.infinity }
+    }
+
+    mutating func portal(_ result: Latency.Captive, at now: TimeInterval) {
+        if result != .unknown { loginPageAt = result == .portal ? now : -.infinity }
+    }
+
+    /// Something that used to work has failed, so web access must be checked at full speed.
+    func webAccessInDoubt(at now: TimeInterval) -> Bool {
+        let duration = config.troubleProbeDuration
+        return now - websitesFailedAt <= config.websiteFreshFor || now - loginPageAt < duration
+            || lost.holds(at: now, for: duration, limit: limits.minorSignLimit)
+            || failures.values.filter { now - $0 < duration }.count >= limits.linkFailureTargets
+    }
+
+    func present(at now: TimeInterval) -> Bool {
+        now < calibrationEnds || webAccessInDoubt(at: now)
+            || slow.holds(at: now, for: config.troubleProbeDuration, limit: limits.minorSignLimit)
+    }
 }
 
 /// Main-thread scheduler; blocking transports run on workers. Every completion carries its epoch.
+/// The activity level sets the interval, but any sign of trouble returns to `probeInterval` here,
+/// so slow probing cannot hide a fault.
 final class LiveProbes {
     enum Event {
         case wanFamily(IPVersion)
@@ -32,53 +122,87 @@ final class LiveProbes {
         var fallback: (IPVersion) -> Double? = { Latency.httpProbe(family: $0) }
         /// A session per transport preserves protocol selection without coupling scheduling
         /// to real router sockets. Tests can replace this lane just like every WAN lane.
-        var local: (LocalRouter, Int) -> LocalProbeResult? = {
+        /// The last argument is the current measurement interval.
+        var local: (LocalRouter, Int, TimeInterval) -> LocalProbeResult? = {
             let session = LocalProbeSession()
-            return { router, epoch in session.poll(router, epoch: epoch) }
+            return { router, epoch, interval in session.poll(router, epoch: epoch, interval: interval) }
         }()
     }
+    /// Runs a blocking job on a worker, then runs the closure it returns on the main thread.
+    typealias Worker = (@escaping () -> () -> Void) -> Void
+
     private let transport: Transport
     private let config: MonitoringConfig
-    init(transport: Transport = Transport(), config: MonitoringConfig = Configuration.monitoring) {
+    private let clock: () -> TimeInterval
+    private let worker: Worker
+    /// Tests replace the clock and the worker together to run hours of probing at once.
+    init(transport: Transport = Transport(), config: MonitoringConfig = Configuration.monitoring,
+         clock: @escaping () -> TimeInterval = HealthTracker.now, worker: @escaping Worker = LiveProbes.background) {
         self.transport = transport; self.config = config
+        self.clock = clock; self.worker = worker
+        signs = TroubleSigns(config: config)
+        pace = config.probeInterval
     }
     var receive: ((Int, Event) -> Void)?
+    /// The network needs full-speed measurement now. Feed it to `ActivityLevel.current`.
+    private(set) var trouble = false
+    /// Runs on the main thread when `trouble` changes, also from inside `poll`.
+    var troubleChanged: ((Bool) -> Void)?
+
+    private var signs: TroubleSigns
+    private var offline = false
     private var epoch: Int?
     private var epochStarted: TimeInterval = 0
-    private var wan: [String: ProbeLane] = [:]
+    private var wanBusy: Set<String> = []
     /// WAN targets start together on this clock. Health groups replies into rounds by start
     /// time; a target restarting by itself after a timeout would form rounds of its own.
-    private var wanNextStart: TimeInterval = 0
+    private var wanStarted: TimeInterval?
     private var wanFamily = IPVersion.ipv4
     private var wanGeneration = 0
     private var router = ProbeLane(), websites = ProbeLane(), portal = ProbeLane()
     private var websiteRound = 0
     private var fallback: [IPVersion: ProbeLane] = [:]
-    private var gateway: (ms: Double, at: TimeInterval, family: IPVersion)?
+    private var gateway: (ms: Double, at: TimeInterval, pace: TimeInterval, family: IPVersion)?
+    /// Interval between rounds since the last poll.
+    private var pace: TimeInterval
     private var lastWAN: TimeInterval?
+    /// Start of the first WAN round after `lastWAN`. nil while every round has been answered.
+    private var silentSince: TimeInterval?
     private var lastPortal = Latency.Captive.unknown
     private var webHealthy = false
-    private var troubleUntil: TimeInterval = 0
 
-    func poll(identity: Identity, epoch: Int, paused: Bool, now: TimeInterval = HealthTracker.now()) {
+    /// Call this at every wake of the shared clock: router trials and the HTTPS fallback have
+    /// their own times. `interval` is the probe interval of the current level.
+    func poll(identity: Identity, epoch: Int, paused: Bool, interval: TimeInterval? = nil,
+              now: TimeInterval = HealthTracker.now()) {
         if self.epoch != epoch {
-            self.epoch = epoch; epochStarted = now
-            for host in Array(wan.keys) { wan[host]?.resetSchedule() }
-            wanNextStart = 0
-            selectWANFamily(.ipv4, epoch: epoch, now: now)
+            self.epoch = epoch
+            signs = TroubleSigns(config: config)
             router.resetSchedule(); websites.resetSchedule(); portal.resetSchedule()
             for family in IPVersion.allCases { fallback[family]?.resetSchedule() }
-            gateway = nil; lastWAN = nil; lastPortal = .unknown; webHealthy = false; troubleUntil = 0
+            gateway = nil; lastPortal = .unknown; webHealthy = false
+            restartWAN(at: now)
+            selectWANFamily(.ipv4, epoch: epoch, now: now)
         }
+        offline = identity.type == NetType.offline
+        updateTrouble(at: now)
         guard !paused else { return }
-        if let target = identity.localRouter, router.start(at: now, interval: config.localConfirmationInterval) {
-            work({ self.transport.local(target, epoch) }) { result in
+        let pace = trouble ? config.probeInterval : max(config.probeInterval, interval ?? 0)
+        self.pace = pace
+        // A wake may come this much before its time, to share it with other jobs.
+        let slack = pace * Configuration.wake.earlyShare
+        if let target = identity.localRouter, router.start(at: now, interval: config.localConfirmationInterval - slack) {
+            work({ self.transport.local(target, epoch, pace) }) { result in
                 self.router.finish()
                 guard self.epoch == epoch, let result else { return }
+                let at = self.clock(), source = "router \(result.method.rawValue)"
+                if case .reply(let r) = result.outcome { self.signs.answered(source, ms: r.ms, at: at) }
+                else { self.signs.failed(source, at: at) }
                 if result.method == .icmp, case .reply(let r) = result.outcome {
-                    self.gateway = (r.ms, HealthTracker.now(), target.address.contains(":") ? .ipv6 : .ipv4)
+                    self.gateway = (r.ms, at, pace, target.address.contains(":") ? .ipv6 : .ipv4)
                 } else { self.gateway = nil }
                 self.receive?(epoch, .router(result))
+                self.updateTrouble(at: at)
             }
         }
         // Switching families gives IPv6 its own lanes; old IPv4 timeouts cannot hold it up.
@@ -86,28 +210,35 @@ final class LiveProbes {
         // A round starts once the interval has passed and some target is free. A target still
         // waiting out a timeout misses rounds and joins the next one that starts after it finishes.
         let targets = Latency.icmpTargets(for: family)
-        let roundDue = now >= wanNextStart && targets.contains { wan[$0]?.busy != true }
-        if roundDue { wanNextStart = now + config.probeInterval }
-        for (slot, host) in targets.enumerated()
-            where roundDue && wan[host, default: ProbeLane()].start(at: now, interval: config.probeInterval) {
-            let gw = gateway.flatMap { $0.family == family && now - $0.at <= self.config.gatewayFreshFor ? $0.ms : nil }
-            work({ self.transport.ping(host, self.config.icmpTimeoutMs) }) { result in
-                self.wan[host]?.finish()
-                guard self.epoch == epoch, self.wanGeneration == generation else { return }
-                let currentGateway = self.gateway.flatMap {
-                    $0.family == family && HealthTracker.now() - $0.at <= self.config.gatewayFreshFor ? $0.ms : nil
-                } ?? gw
-                let verdict = Self.verdict(result, gatewayMs: currentGateway)
-                if case .wan = verdict { self.lastWAN = HealthTracker.now() }
-                else {
-                    self.troubleUntil = HealthTracker.now() + self.config.troubleProbeDuration
-                    self.websites.expedite(interval: self.config.probeInterval); self.portal.expedite(interval: self.config.probeInterval)
+        if wanStarted.map({ now - $0 >= pace - slack }) ?? true, !wanBusy.isSuperset(of: targets) {
+            wanStarted = now
+            if silentSince == nil { silentSince = now }
+            let gw = gatewayMs(for: family, at: now)
+            for (slot, host) in targets.enumerated() where !wanBusy.contains(host) {
+                wanBusy.insert(host)
+                work({ self.transport.ping(host, self.config.icmpTimeoutMs) }) { result in
+                    self.wanBusy.remove(host)
+                    guard self.epoch == epoch, self.wanGeneration == generation else { return }
+                    let at = self.clock(), currentGateway = self.gatewayMs(for: family, at: at) ?? gw
+                    if case .wan(let ms) = Self.verdict(result, gatewayMs: currentGateway) {
+                        self.lastWAN = at; self.silentSince = nil
+                        self.signs.answered(host, ms: ms, at: at)
+                    } else {
+                        self.signs.failed(host, at: at)
+                    }
+                    self.receive?(epoch, .wan(family: family, slot: slot, started: now, outcome: result, gatewayMs: currentGateway))
+                    self.updateTrouble(at: at)
                 }
-                self.receive?(epoch, .wan(family: family, slot: slot, started: now, outcome: result, gatewayMs: currentGateway))
             }
         }
-        let webInterval: TimeInterval = webHealthy && now >= troubleUntil ? config.healthyWebsiteInterval : config.probeInterval
-        if websites.start(at: now, interval: webInterval) {
+        let needsFallback = needsFallback(at: now)
+        // Web access is checked less often while everything works. The longer interval is a whole
+        // number of rounds, so that the check shares their wakes.
+        let healthyInterval = (config.healthyWebsiteInterval / pace).rounded(.up) * pace
+        let webWorks = webHealthy && !signs.webAccessInDoubt(at: now)
+        // Without pings, website checks are the first to notice an outage and stay in every round.
+        let pingsWork = lastWAN != nil && !needsFallback
+        if websites.start(at: now, interval: (webWorks && pingsWork ? healthyInterval : pace) - slack) {
             let round = websiteRound
             websiteRound += 1
             let headStart = config.websiteHeadStart
@@ -142,37 +273,66 @@ final class LiveProbes {
             }) { checks in
                 self.websites.finish()
                 guard self.epoch == epoch else { return }
-                self.webHealthy = checks.status(for: .ipv4) == .reachable
-                if self.webHealthy {
-                    self.selectWANFamily(.ipv4, epoch: epoch, now: HealthTracker.now())
-                } else if checks.status(for: .ipv4) == .unreachable && checks.status(for: .ipv6) == .reachable {
-                    self.selectWANFamily(.ipv6, epoch: epoch, now: HealthTracker.now())
+                let at = self.clock(), ipv4 = checks.status(for: .ipv4)
+                self.webHealthy = ipv4 == .reachable
+                self.signs.websites(ipv4, at: at)
+                if ipv4 == .reachable {
+                    self.selectWANFamily(.ipv4, epoch: epoch, now: at)
+                } else if ipv4 == .unreachable && checks.status(for: .ipv6) == .reachable {
+                    self.selectWANFamily(.ipv6, epoch: epoch, now: at)
                 }
-                if !self.webHealthy { self.websites.expedite(interval: self.config.probeInterval) }
                 self.receive?(epoch, .websites(checks))
+                self.updateTrouble(at: at)
             }
         }
-        if portal.start(at: now, interval: webInterval) {
+        if portal.start(at: now, interval: (webWorks ? healthyInterval : pace) - slack) {
             work({ self.transport.portal() }) { result in
                 self.portal.finish()
                 guard self.epoch == epoch else { return }
+                let at = self.clock()
                 self.lastPortal = result
-                if result == .portal {
-                    self.troubleUntil = HealthTracker.now() + self.config.troubleProbeDuration; self.websites.expedite(interval: self.config.probeInterval)
-                }
+                self.signs.portal(result, at: at)
                 self.receive?(epoch, .portal(result))
+                self.updateTrouble(at: at)
             }
         }
-        // Give the first ICMP round its deadline before starting a fallback. Thereafter the
-        // fallback has its own clock and never delays router, WAN, or website measurements.
-        let needsFallback = lastWAN.map { now - $0 > config.wanFreshFor } ?? (now - epochStarted >= config.initialFallbackDelay)
-        if needsFallback, (lastPortal != .portal || family == .ipv6), fallback[family, default: ProbeLane()].start(at: now, interval: config.probeInterval) {
+        // The fallback has its own clock and never delays router, WAN, or website measurements.
+        if needsFallback, (lastPortal != .portal || family == .ipv6),
+           fallback[family, default: ProbeLane()].start(at: now, interval: pace - slack) {
             work({ self.transport.fallback(family) }) { ms in
                 self.fallback[family]?.finish()
                 guard self.epoch == epoch, self.wanGeneration == generation else { return }
+                let at = self.clock(), source = "https \(family.rawValue)"
+                if let ms { self.signs.answered(source, ms: ms, at: at) } else { self.signs.failed(source, at: at) }
                 self.receive?(epoch, .fallback(family: family, ms: ms))
+                self.updateTrouble(at: at)
             }
         }
+    }
+
+    /// Give the first ICMP round its deadline before starting a fallback. Thereafter it starts once
+    /// pings have gone unanswered: the age of the last reply alone would also be high between two
+    /// slow rounds, so the time counts from the first round without a reply as well.
+    private func needsFallback(at now: TimeInterval) -> Bool {
+        guard let lastWAN else { return now - epochStarted >= config.initialFallbackDelay }
+        let silence = silentSince.map { now - $0 } ?? 0
+        return now - lastWAN > config.wanFreshFor && silence >= config.wanFreshFor - config.probeInterval
+    }
+
+    /// A reading must last until the next one. The slower of the two paces around it says when
+    /// that is.
+    private func gatewayMs(for family: IPVersion, at now: TimeInterval) -> Double? {
+        guard let gateway, gateway.family == family,
+              now - gateway.at <= config.gatewayFreshFor + max(gateway.pace, pace) - config.probeInterval else { return nil }
+        return gateway.ms
+    }
+
+    /// Without a network there is nothing to measure at full speed. Its return starts a new epoch.
+    private func updateTrouble(at now: TimeInterval) {
+        let found = !offline && signs.present(at: now)
+        guard found != trouble else { return }
+        trouble = found
+        troubleChanged?(found)
     }
 
     /// One success proves a family reachable, so a healthy round needs only the first site.
@@ -210,17 +370,28 @@ final class LiveProbes {
     private func selectWANFamily(_ family: IPVersion, epoch: Int, now: TimeInterval) {
         guard wanFamily != family else { return }
         wanFamily = family; wanGeneration &+= 1
-        lastWAN = nil; epochStarted = now
-        for host in Latency.icmpTargets(for: family) { wan[host]?.resetSchedule() }
-        wanNextStart = 0
         fallback[family]?.resetSchedule()
+        restartWAN(at: now)
         receive?(epoch, .wanFamily(family))
     }
 
+    private func restartWAN(at now: TimeInterval) {
+        epochStarted = now
+        wanStarted = nil; lastWAN = nil; silentSince = nil
+        signs.calibrate(at: now)
+    }
+
     private func work<T>(_ operation: @escaping () -> T, completion: @escaping (T) -> Void) {
+        worker {
+            let result = operation()
+            return { completion(result) }
+        }
+    }
+
+    static func background(_ job: @escaping () -> () -> Void) {
         DispatchQueue.global(qos: .utility).async {
-            let result = autoreleasepool(invoking: operation)
-            DispatchQueue.main.async { completion(result) }
+            let finish = autoreleasepool(invoking: job)
+            DispatchQueue.main.async(execute: finish)
         }
     }
 
