@@ -178,7 +178,8 @@ struct ConnectionWatch {
         defer { network = identity }
         guard isAnother else { return Output() }
         outages.movedToAnotherNetwork()
-        return Output(events: [.networkChanged(at: date, name: identity.networkName)])
+        // A VPN has the name of the Wi-Fi below it, which has not changed.
+        return Output(events: [.networkChanged(at: date, name: identity.type == NetType.vpn ? PortName.vpn : identity.networkName)])
     }
 
     /// The first network after launch and the return to the last one are not a change. After a lost

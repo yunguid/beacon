@@ -469,8 +469,8 @@ private let start: TimeInterval = 4 * minute
     }
 
     /// There is no network for a moment each time.
-    @Test(arguments: ["cable", "VPN"]) func aCableOrAVPNThatComesAndGoesIsNoDrop(kind: String) {
-        let day = Day(), other = kind == "VPN" ? Day.vpn : Day.cable
+    @Test(arguments: ["USB LAN", "VPN"]) func aCableOrAVPNThatComesAndGoesIsNoDrop(name: String) {
+        let day = Day(), other = name == "VPN" ? Day.vpn : Day.cable
         day.play(until: start)
         for _ in 0..<3 {
             for network in [other, Day.home] {
@@ -480,7 +480,8 @@ private let start: TimeInterval = 4 * minute
                 day.play(for: 6 * minute)
             }
         }
-        #expect(day.events.count == 6 && day.outages.isEmpty)
+        let names = day.events.map { if case .networkChanged(_, let name) = $0 { name } else { "\($0)" } }
+        #expect(names == [name, "Example Network", name, "Example Network", name, "Example Network"])
         #expect(day.alertLog == [])
         // So a real outage is still the first one.
         day.network = Day.dead
