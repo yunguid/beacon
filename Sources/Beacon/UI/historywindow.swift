@@ -602,11 +602,7 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
         window.setFrameAutosaveName("")
         // AppKit still uses the window until the close is done, so the last reference goes one turn
         // later. The views go too, in case something else holds the window for longer.
-        DispatchQueue.main.async {
-            window.contentView = nil
-            let app = NSApplication.shared
-            if Self.isLeftWithoutAWindow(isActive: app.isActive, windows: app.windows) { app.hide(nil) }
-        }
+        DispatchQueue.main.async { window.contentView = nil }
     }
 
     /// An app without a Dock icon stays active when its last window has closed, and no app gets the

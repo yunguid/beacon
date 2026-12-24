@@ -157,6 +157,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         let history = HistoryStore(directory: dataFolder)
         self.history = history
         historyWindow = HistoryWindowController(history: history)
+        hideWithTheLastWindow()
         let notifier = Notifier()
         notifier.onClick = { [weak self] in self?.showHistory(nil) }
         notifier.onPermissionChange = { [weak self] in

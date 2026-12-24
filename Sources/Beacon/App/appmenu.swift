@@ -213,6 +213,7 @@ extension AppDelegate: NSMenuDelegate {
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
             .paragraphStyle: paragraphStyle
         ])
+        NSApp.unhideWithoutActivation()
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Beacon",
@@ -220,5 +221,16 @@ extension AppDelegate: NSMenuDelegate {
             .version: build,
             .credits: credits
         ])
+    }
+
+    /// For the history window and for the About panel, which belongs to AppKit.
+    @MainActor func hideWithTheLastWindow() {
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
+            // The window counts as visible until the close is done.
+            DispatchQueue.main.async {
+                let app = NSApplication.shared
+                if HistoryWindowController.isLeftWithoutAWindow(isActive: app.isActive, windows: app.windows) { app.hide(nil) }
+            }
+        }
     }
 }
