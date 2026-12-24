@@ -18,16 +18,20 @@ free() { sudo pfctl -q -d 2>/dev/null; sudo pfctl -q -f /etc/pf.conf 2>/dev/null
 trap free EXIT
 one() { # name, program, options
   local name=$1 program=$2; shift 2
-  BEACON_TRACE="$out/$name.txt" "$program" --speedtest "$@" 2>&1 | tr '\r' '\n' | awk -v n="$name" '/^Download:/{d=$2; match($0, /in [0-9]+s/); d=d" ("substr($0, RSTART+3, RLENGTH-3)")"} /^Upload:/{u=$2; match($0, /in [0-9]+s/); u=u" ("substr($0, RSTART+3, RLENGTH-3)")"} /^Idle/{i=$3} END{printf "LINE %-22s down %-11s up %-11s idle %s\n", n, d, u, i}'
+  sleep 1; BEACON_TRACE="$out/$name.txt" "$program" --speedtest "$@" 2>&1 | tr '\r' '\n' | awk -v n="$name" '/^Download:/{d=$2; match($0, /in [0-9]+s/); d=d" ("substr($0, RSTART+3, RLENGTH-3)")"} /^Upload:/{u=$2; match($0, /in [0-9]+s/); u=u" ("substr($0, RSTART+3, RLENGTH-3)")"} /^Idle/{i=$3} END{printf "LINE %-22s down %-11s up %-11s idle %s\n", n, d, u, i}'
 }
-for line in "none 0 0" "20 5 0" "100 5 0" "300 5 0" "100 50 0" "100 5 0.005" "50 5 0" "200 5 0" "600 5 0"; do
+# The lines with the most data come last, because the server refuses large requests after about 1.5 GB.
+for line in "100 5 0" "20 5 0" "50 5 0" "100 50 0" "300 5 0" "none 0 0"; do
   set -- $line
   if [ "$1" = none ]; then free; else shape "$1" "$2" "$3"; fi
   echo "LINE == $1 Mbit/s, $2 ms more in each direction, $3 of the packets lost"
   sleep 1
-  for round in 1 2 3; do one "$1-$2-$3.old.$round" "$old"; one "$1-$2-$3.new.$round" "$new"; done
-  for round in 1 2; do one "$1-$2-$3.oldlow.$round" "$old" --low-data; one "$1-$2-$3.newlow.$round" "$new" --low-data; done
+  for round in 1 2 3; do
+    one "$1-$2-$3.old.$round" "$old"; one "$1-$2-$3.new.$round" "$new"; BEACON_STREAMS=8 one "$1-$2-$3.eight.$round" "$new"
+    one "$1-$2-$3.oldlow.$round" "$old" --low-data; one "$1-$2-$3.newlow.$round" "$new" --low-data; BEACON_STREAMS=8 one "$1-$2-$3.eightlow.$round" "$new" --low-data
+  done
 done
+echo "== requests that failed"; cat ~/Library/Logs/Beacon/*.log 2>/dev/null | grep "request of" | sed 's/.*speedtest//' | sort | uniq -c | sort -rn | head -40
 free
 tar czf /tmp/timeline.tgz -C /tmp timeline; ls -l /tmp/timeline.tgz
 base64 -i /tmp/timeline.tgz | fold -w 6000 | sed "s/^/IMG:timeline:/"; echo

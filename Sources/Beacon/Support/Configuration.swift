@@ -208,7 +208,7 @@ struct SpeedTestConfig {
     /// Relative rate variation allowed for stability.
     var stabilityTolerance = 0.10
     /// Relative rate growth within the measured part of a budget-limited phase that makes the result a lower bound.
-    var climbTolerance = 0.20
+    var climbTolerance = 0.30
     /// Baseline target duration of each download request, increased for high RTT.
     var requestTarget: TimeInterval = 0.75
     /// Baseline target duration of each upload request, increased for high RTT.

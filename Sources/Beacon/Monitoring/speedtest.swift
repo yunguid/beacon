@@ -8,14 +8,16 @@
 //      requests that start at 64 KB and double until each takes ~0.75s (longer on high-RTT
 //      links, so gaps between requests stay small).
 //   2. A meter timestamps every byte. The first second (or 4 RTTs, at most 3s) is warmup and
-//      excluded, but measurement always covers at least the last half of the bytes, so a fast
-//      link that spends its budget during warmup is measured on its fastest part. Once the
-//      budget is spent, the connections drain one by one; that tail is excluded too.
+//      excluded, but measurement always covers at least the last half of the bytes. Once the
+//      budget is spent, the connections drain one by one; that tail is excluded too. A budget
+//      that lasts less than a second is mostly ramp and drain, and one lost packet at the end
+//      can stop the last request for longer than that. Only the fastest half counts then: the
+//      stretch with half of the bytes that took the least time.
 //   3. The phase stops as soon as the rate is stable (four overlapping 1s windows within 10%)
 //      after at least 2s of steady state, or after 12s, or when its budget is spent. If the
-//      budget ran out while throughput was still climbing (the last half of the bytes >10%
-//      faster than the quarter before it), or before requests took five round trips each, the
-//      result is a lower bound and shown with ≥.
+//      budget ran out while throughput was still climbing (the second half of the measured
+//      bytes >30% faster than the first), or before requests took five times as long as the
+//      quickest one, the result is a lower bound and shown with ≥.
 // Latency is measured idle before the test and under load during each phase (bufferbloat), on
 // a separate connection, as the HTTP round trip minus Cloudflare's reported server time.
 //
@@ -407,9 +409,11 @@ enum SpeedTest {
         let began = now()
         var result = SpeedPhaseResult(direction: direction)
 
-        /// While requests take less than about five round trips, the waits between them hide the real rate.
+        /// The quickest request shows how long a connection waits for a round trip and the server. While the
+        /// last ones do not take about five times as long, these waits hide the real rate.
         func areLongEnough(_ durations: [TimeInterval]) -> Bool {
-            (median(durations.suffix(config.maxStreams)) ?? 0) >= min(5 * rtt, 0.8 * requestTarget)
+            guard let quickest = durations.min(), let usual = median(durations.suffix(config.maxStreams)) else { return false }
+            return usual >= min(5 * quickest, 0.8 * requestTarget)
         }
 
         func register(_ t: SpeedTransport) -> Bool {

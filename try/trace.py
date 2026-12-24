@@ -38,6 +38,8 @@ sub('        let began = now()\n        var result = SpeedPhaseResult(direction:
     '        let began = now()\n        SpeedTrace.note("P" + direction.rawValue, 0, budget.limit, " rtt \\(idleRTTms ?? -1)")\n        var result = SpeedPhaseResult(direction: direction)\n')
 sub('        result.loadedLatencyMs = median(steadyLoaded',
     '        SpeedTrace.note("R", streams, result.bytes, String(format: " mbps %.2f limited %d stable %d seconds %.3f elapsed %.3f", result.mbps ?? -1, result.budgetLimited ? 1 : 0, result.stable ? 1 : 0, result.seconds, result.elapsed)); SpeedTrace.save()\n        result.loadedLatencyMs = median(steadyLoaded')
+sub('        let started = now()\n        var result = SpeedTestResult(budgetBytes: config.budgetBytes, lowData: lowData)\n',
+    '        var config = config\n        if let n = ProcessInfo.processInfo.environment["BEACON_STREAMS"].flatMap({ Int($0) }) { config.initialStreams = n; config.maxStreams = n }\n        let started = now()\n        var result = SpeedTestResult(budgetBytes: config.budgetBytes, lowData: lowData)\n')
 engine.write_text(s)
 s = transport.read_text()
 sub('    private var cancelled = false\n\n', '    private var cancelled = false\n    var traceStream = 0\n\n')
