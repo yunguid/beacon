@@ -153,6 +153,7 @@ struct AlertPolicy {
         var length: TimeInterval = 0
         /// The start or another part of it was not watched, so the length is a minimum.
         var partlyUnseen: Bool
+        /// Its end is no further drop.
         var countedAsDrop = false
     }
 
@@ -253,7 +254,7 @@ struct AlertPolicy {
                                       inUse: wifiInUse, step: step)
         let works = answer(diagnosis.location, internet)
         internetWorks = works
-        let ended = followOutage(works, step: step)
+        let ended = followOutage(works, at: diagnosis.location, step: step)
         followSignal(quality, inUse: wifiInUse, step: step)
 
         guard let alert = dueAlert(works: works, linkReturned: linkReturned, ended: ended,
@@ -371,7 +372,7 @@ struct AlertPolicy {
     }
 
     /// Returns the outage that has just ended.
-    private mutating func followOutage(_ works: Bool?, step: TimeInterval) -> Outage? {
+    private mutating func followOutage(_ works: Bool?, at location: FaultLocation, step: TimeInterval) -> Outage? {
         if link != .notSeen { outage?.age += step }
         switch works {
         case true?:
@@ -381,7 +382,8 @@ struct AlertPolicy {
         case false?:
             upFor = nil
             downFor.extend(by: step)
-            var current = outage ?? Outage(partlyUnseen: !hasWorked)
+            // Some networks ask for a new login after each sleep. Nothing has dropped then.
+            var current = outage ?? Outage(partlyUnseen: !hasWorked, countedAsDrop: !hasWorked && location == .loginPage)
             current.length = current.age
             outage = current
         case nil:

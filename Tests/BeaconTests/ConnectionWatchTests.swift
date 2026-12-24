@@ -45,6 +45,7 @@ private final class Day {
     static let vpn = Identity(iface: "utun4", type: NetType.vpn, network: "Example Network", bssid: "02:00:00:00:00:01",
                               router: "198.51.100.1", rssi: nil, noise: nil, txRate: nil, channel: nil, localRouter: home.localRouter)
     static let dead = ProbeSimulation.Network(pings: .silent, websites: .silent, https: .silent)
+    static let loginPage = ProbeSimulation.Network(pings: .silent, websites: .refused, https: .refused, portal: .portal)
 
     init(onBattery: Bool = false, identity: Identity = Day.home, radio: WiFiLinkState = .joined,
          network: ProbeSimulation.Network = .init()) {
@@ -654,9 +655,29 @@ private let start: TimeInterval = 4 * minute
         #expect(day.places.last?.place == FaultLocation.none)
     }
 
+    @Test func aLoginPageAfterEachWakeIsNoDrop() {
+        let day = Day()
+        day.play(until: start)
+        for _ in 0..<5 {
+            day.sleep(for: 10 * minute)
+            day.loseLink()
+            day.play(for: 3)
+            day.joinAgain()
+            day.network = Day.loginPage
+            day.play(for: 45)
+            day.network = .init()
+            day.play(for: 10 * minute)
+        }
+        #expect(day.places.map(\.place).filter { $0 == .loginPage }.count == 5)
+        #expect(day.events == [] && day.alertLog == [])
+        // The login ends while the Mac is awake.
+        day.network = Day.loginPage
+        day.play(for: 3 * minute)
+        #expect(day.outages.map(\.location) == [.loginPage] && day.alertKinds == [.outage])
+    }
+
     @Test func aLoginPageBeforeTheFirstWebsiteIsNoOutage() {
-        let page = ProbeSimulation.Network(pings: .silent, websites: .refused, https: .refused, portal: .portal)
-        let day = Day(network: page)
+        let day = Day(network: Day.loginPage)
         day.play(for: 3 * minute)
         #expect(day.places.last?.place == .loginPage)
         #expect(day.alertKinds == [.outage])
