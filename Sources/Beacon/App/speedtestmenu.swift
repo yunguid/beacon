@@ -3,8 +3,8 @@ import AppKit
 // The speed test in the menu: its command, its result row and the run itself.
 
 extension AppDelegate {
-    /// The hidden row has this text too. AppKit gives a row that appears in an open menu the height
-    /// from before, and keeps it.
+    /// The row has this text while it is hidden too, so that it does not grow when it appears. AppKit
+    /// then left it in the space for the lower row, and the menu had an empty end.
     static let speedTestStarts = MenuReadout.detail(.result, "Measuring latency…")
 
     func updateSpeedTestRow(at now: TimeInterval = BandwidthClock.now()) {

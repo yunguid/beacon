@@ -107,7 +107,8 @@ import Testing
         let view = try #require(item.view)
         view.layoutSubtreeIfNeeded()
         let labels = view.subviews.compactMap { $0 as? NSTextField }.filter { !$0.stringValue.isEmpty }
-        #expect(labels.map(\.stringValue) == [summary, "Loss 12% · Router fine"])
+        // A line can end only after the dot.
+        #expect(labels.map(\.stringValue) == [summary, "Loss\u{A0}12%\u{A0}· Router\u{A0}fine"])
         for label in labels {
             let needed = try #require(label.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: label.frame.width, height: 200)).height
             #expect(label.frame.height >= needed && label.frame.maxY <= view.bounds.height)

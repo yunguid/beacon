@@ -21,6 +21,12 @@ import Testing
         #expect(SignalQuality.weak < .fair && SignalQuality.good < .excellent)
     }
 
+    @Test func aSampleIsNoisyOnlyWhenNoiseLowersItsRating() {
+        func isNoisy(_ rssi: Int?, _ noise: Int?) -> Bool { WiFiSample(at: hour.start, interface: "en0", rssi: rssi, noise: noise).isNoisy }
+        #expect(isNoisy(-50, -62) && isNoisy(-60, -80))
+        #expect(!isNoisy(-50, -92) && !isNoisy(-82, -92) && !isNoisy(-50, nil) && !isNoisy(nil, -92))
+    }
+
     @Test func troubleOverridesBatterySaving() {
         #expect(ActivityLevel.current(menuOpen: false, trouble: true, onBattery: true) == .trouble)
         #expect(ActivityLevel.current(menuOpen: false, trouble: false, onBattery: true) == .onBattery)

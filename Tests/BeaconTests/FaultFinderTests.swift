@@ -58,7 +58,7 @@ private struct Case {
     var evidence: [String]
 }
 
-private let strong = "Signal -52 dBm, noise -92 dBm", low = "Signal -82 dBm, noise -92 dBm"
+private let strong = "Signal -52 dBm", low = "Signal -82 dBm"
 
 /// The rows of the table in the docs, in the same order.
 private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
@@ -229,7 +229,10 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
              evidence: ["Internet delay 420 ms", "Router delay 400 ms", strong]),
         Case(when: "the noise is not known", input: input(signal(-52, noise: nil), router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
              summary: "The Wi-Fi signal is good, but the router responds badly. Restart the router.",
-             evidence: ["Internet loss 14%", "Router loss 12%", "Signal -52 dBm"]),
+             evidence: ["Internet loss 14%", "Router loss 12%", strong]),
+        Case(when: "the noise leaves the signal good", input: input(signal(-52, noise: -85), router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The Wi-Fi signal is good, but the router responds badly. Restart the router.",
+             evidence: ["Internet loss 14%", "Router loss 12%", strong]),
         Case(when: "the router is silent and websites are down", input: input(router: path(loss: 0.8, ms: 5), internet: down()),
              summary: "The Wi-Fi signal is good, but the router responds badly. Restart the router.",
              evidence: ["No website loads", "Internet loss 100%", "Router loss 80%", strong]),
@@ -243,7 +246,7 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
     (.localUnclear, .unknown, [
         Case(when: "fair signal", input: input(fair, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
              summary: "The problem is between this Mac and the router. Move closer to the router.",
-             evidence: ["Internet loss 14%", "Router loss 12%", "Signal -71 dBm, noise -92 dBm"]),
+             evidence: ["Internet loss 14%", "Router loss 12%", "Signal -71 dBm"]),
         Case(when: "no reading", input: input(nil, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
              summary: "The problem is between this Mac and the router. Move closer to the router.",
              evidence: ["Internet loss 14%", "Router loss 12%"]),
