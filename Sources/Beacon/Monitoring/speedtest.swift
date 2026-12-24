@@ -179,6 +179,16 @@ struct ThroughputMeter {
         return r.isFinite && r >= 0 ? r : nil
     }
 
+    /// The stretch with half of the bytes that took the least time. Neither the ramp at the start nor a
+    /// request that stalls at the end can spoil it.
+    func fastestHalf() -> (rate: Double, from: TimeInterval, to: TimeInterval)? {
+        let half = total / 2
+        return stride(from: 0, through: total - half, by: max(1, (total - half) / 20)).compactMap { skipped in
+            guard let from = time(reaching: skipped), let to = time(reaching: skipped + half), to - from >= 0.001 else { return nil }
+            return (Double(half) / (to - from), from, to)
+        }.max { $0.0 < $1.0 }
+    }
+
     /// Four overlapping windows of `window` seconds, spanning the last 2 × `window` before `now`,
     /// all after `steadyFrom`, agree within `tolerance`.
     func isStable(now: TimeInterval, steadyFrom: TimeInterval, minSteady: TimeInterval, tolerance: Double,
@@ -412,11 +422,9 @@ enum SpeedTest {
         /// Called by a stream that found the budget spent: grow it once if this link is really fast.
         func tryExtend() -> Bool {
             st.lock.lock(); defer { st.lock.unlock() }
-            guard !st.extended, let extendTo, extendTo > budget.limit, let first = st.meter.firstByteAt else { return false }
-            let t = st.meter.complete(at: now())
-            // A gigabit link spends 20 MB in ~0.16s, so decide on whatever has arrived (≥50ms).
-            // Ramp-up only makes that rate an underestimate, never an overestimate.
-            guard t - first >= 0.05, let rate = st.meter.rate(from: max(first, t - 0.5), to: t),
+            // A gigabit link spends 20 MB in ~0.16s, so decide on whatever has arrived. The ramp and the
+            // requests that are still open only make that rate too low, never too high.
+            guard !st.extended, let extendTo, extendTo > budget.limit, let rate = st.meter.fastestHalf()?.rate,
                   rate * 8 / 1e6 >= config.fastLinkMbps else { return false }
             st.extended = true
             budget.extend(to: extendTo)
@@ -532,7 +540,11 @@ enum SpeedTest {
                 if !exhausted, let lastError { phaseError = lastError }
                 break
             }
-            if let last = meter.lastByteAt, t - last >= config.stallTimeout { phaseError = SpeedTestError.stalled; break }
+            if let last = meter.lastByteAt {
+                // The budget is spent, and nothing moves any more: the last requests hang. The result does not need them.
+                if exhausted, complete == t, t - last >= config.drainTimeout { break }
+                if t - last >= config.stallTimeout { phaseError = SpeedTestError.stalled; break }
+            }
             if !parallel, t - first >= 1, let r = liveRate, r * 8 / 1e6 > config.parallelAboveMbps {
                 parallel = true
                 st.lock.lock(); let have = st.started; st.lock.unlock()
@@ -564,29 +576,27 @@ enum SpeedTest {
         result.streams = streams
         result.elapsed = now() - began
         if let first = meter.firstByteAt, let lastByte = meter.lastByteAt {
-            // Exclude the drain after the budget ran out, unless that leaves too little.
-            var end = min(lastByte, meter.complete(at: ended))
-            if let drainFrom = exhaustedAt, drainFrom - first >= 0.3 { end = min(end, drainFrom) }
+            // Exclude the drain after the budget ran out.
+            let end = min(lastByte, meter.complete(at: ended), exhaustedAt ?? .infinity)
             // Start after warmup, but no later than the point where half of the measured bytes
             // had arrived, so a phase that spent its budget during ramp-up is still measured on
             // its faster, later half.
             let byHalf = meter.time(reaching: Int(meter.cumulative(at: end) * config.latestWarmupShare))
-            var start = min(first + warmup, byHalf ?? .infinity)
-            if end - start < 0.05 { start = first }
-            if end - start >= 0.05, let rate = meter.rate(from: start, to: end), rate > 0 {
-                result.mbps = rate * 8 / 1e6
-                result.seconds = end - start
-            }
-            // Out of budget before the rate settled: a lower bound if it was still climbing, or if requests
-            // were still so short that it could not show.
-            if exhausted, !result.stable, result.mbps != nil {
-                let bytes = meter.cumulative(at: end)
-                if areLongEnough(durations),
-                   let quarter = meter.time(reaching: Int(bytes / 4)), let half = meter.time(reaching: Int(bytes / 2)),
-                   let early = meter.rate(from: quarter, to: half), let late = meter.rate(from: half, to: end) {
-                    result.budgetLimited = late > early * (1 + config.stabilityTolerance)
-                } else {
-                    result.budgetLimited = true
+            let start = min(first + warmup, byHalf ?? .infinity)
+            let afterWarmup = meter.rate(from: start, to: end).map { (rate: $0, from: start, to: end) }
+            if let measured = (end - first < config.shortPhase ? nil : afterWarmup) ?? meter.fastestHalf(), measured.rate > 0 {
+                result.mbps = measured.rate * 8 / 1e6
+                result.seconds = measured.to - measured.from
+                // Out of budget before the rate settled: a lower bound if it was still climbing, or if requests
+                // were still so short that it could not show.
+                if exhausted, !result.stable {
+                    let bytes = (meter.cumulative(at: measured.from) + meter.cumulative(at: measured.to)) / 2
+                    if areLongEnough(durations), let middle = meter.time(reaching: Int(bytes)),
+                       let early = meter.rate(from: measured.from, to: middle), let late = meter.rate(from: middle, to: measured.to) {
+                        result.budgetLimited = late > early * (1 + config.climbTolerance)
+                    } else {
+                        result.budgetLimited = true
+                    }
                 }
             }
         }

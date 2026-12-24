@@ -198,10 +198,17 @@ struct SpeedTestConfig {
     var minSteady: TimeInterval = 2
     /// Maximum transfer-phase duration measured from its first credited byte.
     var maxPhase: TimeInterval = 12
+    /// If the budget lasts less than this after the first credited byte, the phase is mostly ramp and drain,
+    /// and only its fastest half counts.
+    var shortPhase: TimeInterval = 1
+    /// Maximum wait for the last requests without a credited byte after the budget is spent.
+    var drainTimeout: TimeInterval = 1
     /// Maximum wait for the first credited byte, or gap between credited bytes, before aborting.
     var stallTimeout: TimeInterval = 8
-    /// Relative rate variation allowed for stability; also flags budget-limited rate growth.
+    /// Relative rate variation allowed for stability.
     var stabilityTolerance = 0.10
+    /// Relative rate growth within the measured part of a budget-limited phase that makes the result a lower bound.
+    var climbTolerance = 0.20
     /// Baseline target duration of each download request, increased for high RTT.
     var requestTarget: TimeInterval = 0.75
     /// Baseline target duration of each upload request, increased for high RTT.
