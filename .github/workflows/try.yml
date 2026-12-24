@@ -78,3 +78,48 @@ jobs:
       - run: swiftc -O try/ui.swift -o /tmp/ui
       - run: bash try/pictures.sh
         timeout-minutes: 9
+  mac27:
+    if: contains(github.event.head_commit.message, '[27]')
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift --version; xcodebuild -version
+      - run: make app ARCHS=arm64
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/look.sh
+        timeout-minutes: 25
+      - run: bash try/location.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+  tests27:
+    if: contains(github.event.head_commit.message, '[27]')
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make test SWIFT_TEST_FLAGS=--no-parallel
+        timeout-minutes: 18
+      - run: make test-build
+        if: ${{ !cancelled() }}
+      - run: make app ARCHS=arm64
+        if: ${{ !cancelled() }}
+      - run: make launch-check ARCHS=arm64
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+  location26:
+    if: contains(github.event.head_commit.message, '[27]')
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make app ARCHS=arm64
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/location.sh
+        timeout-minutes: 8
