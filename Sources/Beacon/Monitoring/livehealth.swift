@@ -252,7 +252,7 @@ struct RecentTrouble {
     /// `interval` is the current probe interval. A longer one also extends the warning, so that it
     /// does not go out before the next reply can renew it.
     mutating func record(_ verdict: Latency.EchoVerdict, target: String, label: String,
-                         at now: TimeInterval = HealthTracker.now(), interval: TimeInterval? = nil) {
+                         at now: TimeInterval = HealthTracker.now(), interval: TimeInterval) {
         var warnings: [Warning] = []
         switch verdict {
         case .wan(let ms):
@@ -264,7 +264,7 @@ struct RecentTrouble {
         case .onPath, .unmeasured: break
         }
         events = events.filter { now < $0.value }
-        let end = now + config.recentTroubleDuration + max(0, (interval ?? 0) - config.probeInterval)
+        let end = now + config.recentTroubleDuration + max(0, interval - config.probeInterval)
         for warning in warnings { events["\(label) \(warning.rawValue)"] = end }
     }
     mutating func websitesFailed(at now: TimeInterval = HealthTracker.now()) {

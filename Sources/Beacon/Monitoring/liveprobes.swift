@@ -176,7 +176,7 @@ final class LiveProbes {
 
     /// Call this at every wake of the shared clock: router trials and the HTTPS fallback have
     /// their own times. `interval` is the probe interval of the current level.
-    func poll(identity: Identity, epoch: Int, paused: Bool, interval: TimeInterval? = nil,
+    func poll(identity: Identity, epoch: Int, paused: Bool, interval: TimeInterval,
               now: TimeInterval = HealthTracker.now()) {
         if self.epoch != epoch {
             self.epoch = epoch
@@ -190,7 +190,7 @@ final class LiveProbes {
         offline = identity.type == NetType.offline
         updateTrouble(at: now)
         guard !paused else { return }
-        let pace = trouble ? config.probeInterval : max(config.probeInterval, interval ?? 0)
+        let pace = trouble ? config.probeInterval : max(config.probeInterval, interval)
         self.pace = pace
         // A wake may come this much before its time, to share it with other jobs.
         let slack = pace * Configuration.wake.earlyShare
