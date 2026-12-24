@@ -116,7 +116,7 @@ All limits are in `FaultFinderConfig`.
 
 `FaultFinderTests` follows the decision table row by row, so change the table in the docs, the test and the code together. A second test goes through all combinations of inputs and checks each answer against what the evidence supports. The simulations at the end feed the real health trackers with random loss. They check ten runs of each fault: no run may name a wrong place, and nine of ten must name the right one in time.
 
-A change can look right and still make the line worse, because loss is random. These are results of 100 simulated runs of 10 to 15 minutes for each fault, on mains power. "Right" is the part of the time of the fault in which the line named the right place.
+A change can look right and still make the line worse, because loss is random. These are results of 100 simulated runs for each fault, on mains power. Most runs lasted 10 to 16 minutes. "Right" is the part of the time of the fault in which the line named the right place.
 
 | Fault | Right | Wrong | Named after (half of the runs, nine of ten) |
 | --- | --- | --- | --- |
