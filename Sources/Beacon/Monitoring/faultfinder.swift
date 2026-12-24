@@ -293,7 +293,9 @@ struct DiagnosisTracker {
     private var lossSide: FaultFinder.Side?
     /// Internet loss since the last outage or change of the signal.
     private var newLoss = 0.0
-    private var restarted = Date.distantPast, lastLossy = Date.distantPast
+    private var restarted = Date.distantPast
+    /// When there was loss last. A bit later the balance starts again from zero.
+    private var lastLossy = Date.distantPast
     /// The usual loss of the router while the internet is fine. Some routers drop many probes that are
     /// sent to them. During a problem nothing can tell that from loss on the link.
     private var ownLoss = 0.0
