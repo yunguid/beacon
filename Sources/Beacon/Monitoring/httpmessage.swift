@@ -443,6 +443,8 @@ private final class HTTPExchange: @unchecked Sendable {
             guard phase == .reading else { return }
             read(data ?? Data(), end: end, fault: fault)
         case .fault(let fault):
+            // While reading, `receive` reports it too, after a page that came just before it.
+            guard phase != .reading else { return }
             finish(fault.ending(connecting: phase == .connecting ? family : nil))
         }
     }

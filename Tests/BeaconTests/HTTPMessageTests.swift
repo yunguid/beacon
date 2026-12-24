@@ -277,6 +277,8 @@ private struct Script {
     var direct: Bool? = true
     /// One answer for each `receive`. After the last one there is silence.
     var replies: [HTTPConnectionEvent] = []
+    /// The connection broke, and the state handler hears of it before `receive` answers.
+    var broken: ConnectionFault?
     /// Answers within the call instead of after it, so that a short deadline always comes last.
     var atOnce = false
 }
@@ -301,7 +303,10 @@ private final class ScriptedConnection: HTTPConnection, @unchecked Sendable {
     }
     func checkRoute() { answer(.checkRoute, with: script.direct.map { [.route(direct: $0)] } ?? []) }
     func send(_ data: Data) { answer(.send(String(decoding: data, as: UTF8.self)), with: []) }
-    func receive(atMost count: Int) { answer(.receive, with: script.replies.isEmpty ? [] : [script.replies.removeFirst()]) }
+    func receive(atMost count: Int) {
+        let reply = script.replies.isEmpty ? [] : [script.replies.removeFirst()]
+        answer(.receive, with: (script.broken.map { [.fault($0)] } ?? []) + reply)
+    }
     /// Like the real one, it still answers a pending `receive`, and may report once more.
     func cancel(graceful: Bool) {
         answer(.cancel(graceful: graceful), with: [.received(nil, end: false, fault: .posix(ECANCELED)), .fault(.posix(ECANCELED)), .ready])
@@ -439,6 +444,19 @@ private func received(_ text: String?, end: Bool = false, fault: ConnectionFault
         #expect(try fetch(Script(replies: [received("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello", end: true)])).reply.ending == .failed("reply cut short"))
     }
 
+    /// A login page with a reset right behind it is still a login page.
+    @Test func aPageThatCameBeforeAResetIsKept() throws {
+        let page = "HTTP/1.1 200 OK\r\nContent-Length: 900\r\n\r\n<html>Welcome", reset = ConnectionFault.posix(ECONNRESET)
+        for replies in [[received(page, fault: reset)], [received(page), received(nil, fault: reset)]] {
+            let (reply, _) = try fetch(Script(replies: replies, broken: reset))
+            #expect(reply.ending == .failed("Connection reset by peer") && reply.status == 200 && reply.text() == "<html>Welcome")
+            #expect(Latency.judgePortal(reply) == .portal)
+        }
+        #expect(try fetch(Script(replies: [received(Self.page)], broken: reset)).reply.ending == .complete)
+        let nothing = try fetch(Script(replies: [received(nil, fault: reset)], broken: reset)).reply
+        #expect(nothing.ending == .failed("Connection reset by peer") && nothing.status == nil)
+    }
+
     @Test func aBadOrHugeReplyEndsTheFetch() throws {
         var (reply, calls) = try fetch(Script(replies: [received("HTTP/1.1 200 OK\r\nContent-Length: 70000\r\n\r\n")]))
         #expect(reply.ending == .tooLarge && reply.status == 200)
@@ -546,7 +564,7 @@ private func received(_ text: String?, end: Bool = false, fault: ConnectionFault
         #expect(try pastLookup(.posix(EHOSTUNREACH)))
         // On IPv4 the same errors keep their own name, and so do errors after connecting.
         #expect(ConnectionFault.posix(ENETDOWN).ending(connecting: .ipv4) == .failed("Network is down"))
-        let lost = try fetch(Script(onStart: [.ready, .fault(.posix(ENETDOWN))], atOnce: true), family: .ipv6).reply
+        let lost = try fetch(Script(replies: [received(nil, fault: .posix(ENETDOWN))]), family: .ipv6).reply
         #expect(lost.ending == .failed("Network is down"))
     }
 }
@@ -683,6 +701,31 @@ private final class LoopbackServer {
         #expect(whole.ending == .complete && whole.text() == "hello")
         #expect(cut.ending == .failed("reply cut short") && cut.status == 200 && cut.text() == "hello")
         #expect(none.ending == .failed("no reply") && none.status == nil)
+    }
+
+    /// While the fetch reads, it hears of a reset only through `receive`. That must not take until the deadline.
+    @Test func aResetWhileReadingIsSeenAtOnce() throws {
+        let page = "HTTP/1.1 200 OK\r\nContent-Length: 900\r\n\r\n<html>Welcome", left = Locked(["", page])
+        let server = try LoopbackServer { client in
+            _ = LoopbackServer.readRequest(client)
+            var next = ""
+            left.mutate { next = $0.removeFirst() }
+            LoopbackServer.write(next, to: client)
+            // Closing a connection that must not linger resets it.
+            var reset = linger(l_onoff: 1, l_linger: 0)
+            setsockopt(client, SOL_SOCKET, SO_LINGER, &reset, socklen_t(MemoryLayout<linger>.size))
+        }
+        defer { server.stop() }
+        let started = Date(), nothing = try get(server.port), withPage = try get(server.port)
+        for reply in [nothing, withPage] {
+            guard case .failed(let why) = reply.ending, why != "timed out" else { Issue.record("\(reply)"); continue }
+        }
+        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(nothing.status == nil)
+        // The system may drop a page that it has not handed over yet. Then the check just knows nothing.
+        withKnownIssue("The system dropped the page", isIntermittent: true) {
+            #expect(Latency.judgePortal(withPage) == .portal)
+        }
     }
 
     @Test func anEndlessPageIsStopped() throws {
