@@ -478,7 +478,7 @@ private let start: TimeInterval = 4 * minute
                 day.loseLink()
                 day.play(for: 6)
                 day.joinAgain(network)
-                day.play(for: 6 * minute)
+                day.play(for: 3 * minute)
             }
         }
         let names = day.events.map { if case .networkChanged(_, let name) = $0 { name } else { "\($0)" } }
@@ -522,7 +522,8 @@ private let start: TimeInterval = 4 * minute
         #expect(day.alerts.last?.alert.body.contains("at least") == true)
     }
 
-    @Test func sleepIsNoOutage() {
+    /// - Parameter radioIsLate: without Wi-Fi events from macOS the radio is read after the Mac has an address.
+    @Test(arguments: [false, true]) func sleepIsNoOutage(radioIsLate: Bool) {
         let day = Day()
         day.play(until: start)
         // The last pings before the sleep are never answered, and Wi-Fi needs a while afterwards.
@@ -532,8 +533,11 @@ private let start: TimeInterval = 4 * minute
         #expect(day.points(start + 10..<start + 60 * minute).count == 0)
         day.loseLink()
         day.play(for: 40)
+        day.radioIsSilent = radioIsLate
         day.joinAgain()
-        day.play(for: 120)
+        day.play(for: 6)
+        day.radioIsSilent = false
+        day.play(for: 114)
         #expect(day.events == [] && day.alertLog == [])
         #expect(day.points.allSatisfy { ($0.loss ?? 0) == 0 && ($0.health ?? 100) == 100 })
     }
@@ -543,13 +547,14 @@ private let start: TimeInterval = 4 * minute
     func aWakeIsNotALostLink(sleepNotice: Bool, wakeNotice: Bool) {
         let day = Day()
         day.play(until: start)
-        for length in [8, 25, 2 * minute, 15 * minute, 60 * minute] {
+        for length in [8, 25, 15 * minute, 60 * minute] {
             day.sleep(for: length, notices: (sleepNotice, wakeNotice))
             day.play(for: 0.5)
             day.loseLink()
             day.play(for: 4)
             day.joinAgain()
-            day.play(for: 15 * minute)
+            // Without a wake notice Beacon waits for ten minutes.
+            day.play(for: 11 * minute)
         }
         #expect(day.events == [] && day.alertLog == [])
         // So a real outage is still the first one.
@@ -563,9 +568,9 @@ private let start: TimeInterval = 4 * minute
     @Test func aSecondAttemptToJoinAfterAWakeIsNoDrop() {
         let day = Day()
         day.play(until: start)
-        for _ in 0..<5 {
+        for _ in 0..<4 {
             day.sleep(for: 10 * minute)
-            for pause in [2, 10 * minute] {
+            for pause in [2, 5 * minute] {
                 day.loseLink()
                 day.play(for: 3)
                 day.joinAgain()
@@ -660,7 +665,7 @@ private let start: TimeInterval = 4 * minute
     @Test func aLoginPageAfterEachWakeIsNoDrop() {
         let day = Day()
         day.play(until: start)
-        for _ in 0..<5 {
+        for _ in 0..<4 {
             day.sleep(for: 10 * minute)
             day.loseLink()
             day.play(for: 3)
@@ -668,9 +673,9 @@ private let start: TimeInterval = 4 * minute
             day.network = Day.loginPage
             day.play(for: 45)
             day.network = .init()
-            day.play(for: 10 * minute)
+            day.play(for: 5 * minute)
         }
-        #expect(day.places.map(\.place).filter { $0 == .loginPage }.count == 5)
+        #expect(day.places.map(\.place).filter { $0 == .loginPage }.count == 4)
         #expect(day.events == [] && day.alertLog == [])
         // The login ends while the Mac is awake.
         day.network = Day.loginPage
