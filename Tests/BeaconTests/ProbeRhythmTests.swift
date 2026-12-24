@@ -121,8 +121,8 @@ final class ProbeSimulation {
             running.append((now + duration.value, finish))
         })
         probes.receive = { [unowned self] _, event in receive(event) }
-        probes.troubleChanged = { [unowned self] trouble in
-            troubleChanges.append((now, trouble, lastResult))
+        probes.troubleChanged = { [unowned self] in
+            if troubleChanges.last?.trouble != probes.trouble { troubleChanges.append((now, probes.trouble, lastResult)) }
             levelMayHaveChanged()
         }
         levelMayHaveChanged()
@@ -131,7 +131,7 @@ final class ProbeSimulation {
     private func takes(_ seconds: TimeInterval) { duration.mutate { $0 = max($0, seconds) } }
 
     private func levelMayHaveChanged() {
-        level = .current(menuOpen: false, trouble: probes.trouble, onBattery: onBattery)
+        level = .current(menuOpen: false, trouble: probes.trouble, lasting: probes.troubleIsLasting, onBattery: onBattery)
         schedule.intervals = activity[level]
         health.probeInterval = activity[level].probe
         localHealth.probeInterval = activity[level].probe
@@ -696,6 +696,28 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         simulation.run(until: 1200)
         try #require(simulation.troubleChanges.map(\.trouble) == [true, false, true, false])
         #expect(simulation.troubleChanges[2].at < 325 && simulation.troubleChanges[3].at > 900)
+    }
+
+    /// An outage can last all night. The probes stay at full speed, and everything else slows down.
+    @Test(arguments: [false, true]) func aLongOutageCostsNoMoreWakesThanAHealthyNetworkOnPower(onBattery: Bool) {
+        let simulation = ProbeSimulation(onBattery: onBattery) { now in
+            (300..<4000).contains(now) ? Outage.connectionsFail.network(true) : Network()
+        }
+        var outageHidden: [TimeInterval] = []
+        simulation.observe = { if (340...3960).contains($0.now), !$0.showsOutage { outageHidden.append($0.now) } }
+        func wakesPerMinute(from start: TimeInterval) -> Double {
+            Double(simulation.wakes.filter { $0 >= start }.count) / (simulation.now - start) * 60
+        }
+        simulation.run(until: 900)
+        #expect(wakesPerMinute(from: 340) > 50)
+        simulation.run(until: 3900)
+        #expect(wakesPerMinute(from: 960) <= 20)
+        #expect(gaps(simulation.rounds, after: 340).allSatisfy { $0 < 4.5 })
+        // The next network has nothing to do with it.
+        simulation.restart()
+        simulation.run(until: 3960)
+        #expect(wakesPerMinute(from: 3901) > 50)
+        #expect(outageHidden.allSatisfy { $0 >= 3900 })
     }
 
     @Test func lossOnTheWholeLinkStaysTroubleForAsLongAsItLasts() throws {

@@ -5,9 +5,11 @@ import Foundation
 enum ActivityLevel: String, Sendable, CaseIterable {
     case menuOpen, trouble, normal, onBattery
 
-    static func current(menuOpen: Bool, trouble: Bool, onBattery: Bool) -> Self {
+    /// Trouble that lasts for hours needs the probes of full speed, on battery too, but no new menu bar
+    /// text every second. `normal` has exactly that.
+    static func current(menuOpen: Bool, trouble: Bool, lasting: Bool = false, onBattery: Bool) -> Self {
         if menuOpen { return .menuOpen }
-        if trouble { return .trouble }
+        if trouble { return lasting ? .normal : .trouble }
         return onBattery ? .onBattery : .normal
     }
 }

@@ -34,6 +34,8 @@ struct TroubleConfig: Sendable {
     var slowEndDuration: TimeInterval = 30
     /// But only once in this time, because the delay of some networks goes up and down all day.
     var slowEndSpacing: TimeInterval = 600
+    /// Trouble without a break for this long is a lasting one, such as an outage of the provider.
+    var lastingAfter: TimeInterval = 600
 }
 
 extension Configuration {
@@ -182,13 +184,16 @@ final class LiveProbes {
     var receive: ((Int, Event) -> Void)?
     /// The network needs full-speed measurement now. Feed it to `ActivityLevel.current`.
     private(set) var trouble = false
-    /// Runs on the main thread when `trouble` changes, also from inside `poll`.
-    var troubleChanged: ((Bool) -> Void)?
+    /// The trouble has gone on for `TroubleConfig.lastingAfter`. The probes stay at full speed.
+    private(set) var troubleIsLasting = false
+    /// Runs on the main thread when one of the two changes, also from inside `poll`.
+    var troubleChanged: (() -> Void)?
     /// Start of the round of website checks whose result `receive` gets now. There is only one
     /// round at a time.
     var websitesStarted: TimeInterval? { websites.lastStart }
 
     private var signs: TroubleSigns
+    private var troubleSince: TimeInterval = 0
     private var offline = false
     private var epoch: Int?
     private var epochStarted: TimeInterval = 0
@@ -217,6 +222,7 @@ final class LiveProbes {
         if self.epoch != epoch {
             self.epoch = epoch
             signs = TroubleSigns(config: config)
+            troubleSince = now
             router.resetSchedule(); websites.resetSchedule(); portal.resetSchedule()
             for family in IPVersion.allCases { fallback[family]?.resetSchedule() }
             gateway = nil; lastPortal = .unknown; webHealthy = false
@@ -371,9 +377,11 @@ final class LiveProbes {
     /// Without a network there is nothing to measure at full speed. Its return starts a new epoch.
     private func updateTrouble(at now: TimeInterval) {
         let found = !offline && signs.present(at: now)
-        guard found != trouble else { return }
-        trouble = found
-        troubleChanged?(found)
+        if found != trouble { troubleSince = now }
+        let lasting = found && now - troubleSince >= Configuration.trouble.lastingAfter
+        guard found != trouble || lasting != troubleIsLasting else { return }
+        trouble = found; troubleIsLasting = lasting
+        troubleChanged?()
     }
 
     /// One success proves a family reachable, so a healthy round needs only the first site.

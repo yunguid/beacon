@@ -24,9 +24,11 @@ import Testing
     @Test func troubleOverridesBatterySaving() {
         #expect(ActivityLevel.current(menuOpen: false, trouble: true, onBattery: true) == .trouble)
         #expect(ActivityLevel.current(menuOpen: false, trouble: false, onBattery: true) == .onBattery)
-        #expect(ActivityLevel.current(menuOpen: true, trouble: true, onBattery: true) == .menuOpen)
+        #expect(ActivityLevel.current(menuOpen: true, trouble: true, lasting: true, onBattery: true) == .menuOpen)
+        let lasting = ActivityLevel.current(menuOpen: false, trouble: true, lasting: true, onBattery: true)
         let config = Configuration.activity
         #expect(config[.trouble].probe < config[.onBattery].probe)
+        #expect(config[lasting].probe == config[.trouble].probe && config[lasting].tick > config[.trouble].tick)
         #expect(ActivityLevel.allCases.filter { config[$0].sampleApps } == [.menuOpen])
     }
 

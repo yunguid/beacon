@@ -197,7 +197,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         power.changed = { [weak self] _ in self?.updateLevel() }
         self.power = power
         liveProbes.receive = { [weak self] epoch, event in self?.receiveProbe(epoch: epoch, event: event) }
-        liveProbes.troubleChanged = { [weak self] _ in self?.updateLevel() }
+        liveProbes.troubleChanged = { [weak self] in self?.updateLevel() }
         wifiMonitor.onReading = { [weak self] in self?.receiveWiFi($0) }
         wifiMonitor.onRoam = { [weak self] roam in
             guard let self else { return }
@@ -224,7 +224,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
 
     /// Call this whenever something changed that decides how much work the app may do.
     func updateLevel() {
-        clock.change(to: .current(menuOpen: menuIsOpen, trouble: liveProbes.trouble, onBattery: power?.onBattery ?? false))
+        clock.change(to: .current(menuOpen: menuIsOpen, trouble: liveProbes.trouble, lasting: liveProbes.troubleIsLasting,
+                                  onBattery: power?.onBattery ?? false))
         health.probeInterval = clock.intervals.probe
         localHealth.probeInterval = clock.intervals.probe
         appBandwidthMonitor.setSampling(clock.intervals.sampleApps)
