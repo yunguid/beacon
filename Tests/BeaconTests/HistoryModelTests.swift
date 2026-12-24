@@ -877,17 +877,18 @@ private extension HistoryFeed.Content {
             window.orderFrontRegardless()
             return window
         }
-        let history = open([.titled, .closable]), about = open([.titled, .closable]), menuBarItem = open(.borderless)
-        func mustHide(isActive: Bool = true) -> Bool {
-            HistoryWindowController.isLeftWithoutAWindow(isActive: isActive, windows: [history, about, menuBarItem])
+        let history = open([.titled, .closable]), about = open([.titled, .closable])
+        let menuBarItem = open(.borderless), menu = open(.borderless)
+        func mustHide(after closed: NSWindow, isActive: Bool = true) -> Bool {
+            closed.close()
+            return HistoryWindowController.isLeftWithoutAWindow(after: closed, isActive: isActive, windows: [history, about, menuBarItem, menu])
         }
-        #expect(!mustHide())
-        history.close()
-        #expect(!mustHide())
-        about.close()
-        #expect(mustHide())
+        #expect(!mustHide(after: history))
+        #expect(mustHide(after: about))
         // Another app is active, for example after a click on the close button of a window behind it.
-        #expect(!mustHide(isActive: false))
+        #expect(!mustHide(after: about, isActive: false))
+        // The command that closed the menu can be about to open a window.
+        #expect(!mustHide(after: menu))
         menuBarItem.close()
     }
 }
