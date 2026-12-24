@@ -66,4 +66,22 @@ import Testing
         menu.update() // As AppKit does each time the menu opens.
         #expect(app.speedActionItem?.isEnabled == false)
     }
+
+    /// The checks go on and fail, but the fault is neither IPv4 nor the internet.
+    @Test func withoutANetworkTheInternetHealthRowNamesNoOtherFault() {
+        let app = AppDelegate()
+        app.healthItem = MenuReadoutItem(readout: .health(.health))
+        app.hasResolvedIdentity = true
+        app.identity.type = NetType.offline
+        app.updateRows()
+        #expect(app.healthItem?.content.value == "—")
+        #expect(app.healthItem?.content.detail == "no network connection")
+
+        app.reports.internet = HealthReport(score: 0, loss: 1, internetReachable: false, ipv4Unavailable: true)
+        app.healthDisplay.add(app.reports.internet)
+        _ = app.healthDisplay.publish()
+        app.updateRows()
+        #expect(app.healthItem?.content.value == "0%")
+        #expect(app.healthItem?.content.detail == "no network connection")
+    }
 }
