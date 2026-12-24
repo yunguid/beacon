@@ -389,3 +389,21 @@ jobs:
           head -c 100000 /dev/urandom > body
           echo "== POST __up"; curl -s --max-time 20 -D - -o /dev/null -X POST -H "Content-Type: application/octet-stream" --data-binary @body "https://speed.cloudflare.com/__up"
           echo "== GET __down on the host for HTTP/3"; curl -s --max-time 20 -D - -o /dev/null "https://h3.speed.cloudflare.com/__down?bytes=0" || echo "no answer"
+
+  sizes:
+    if: contains(github.event.head_commit.message, '[sizes]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          # What does the server answer when it refuses a download? At most 45 small requests, and it stops at the first refusal.
+          get() { curl -s --max-time 20 -D head -o body -w '%{http_code} %{size_download} bytes %{time_total} s' -H "Accept-Encoding: identity" "https://speed.cloudflare.com/__down?bytes=$1"; }
+          for i in $(seq 1 45); do
+            r=$(get 1200000); echo "$i: 1200000 -> $r"
+            case $r in 200*) ;; *) echo "== head"; cat head; echo "== body"; head -c 600 body; echo; break;; esac
+          done
+          echo "== which sizes"
+          for n in 1000000 1048576 1090000 1099999 1100000 1100001 1110000 1500000 1900000 1990000 1999999 2000000 2000001 2097152 1200000; do echo "$n -> $(get $n)"; done
+          echo "== with a parameter of the size in another place"
+          curl -s --max-time 20 -o /dev/null -w '%{http_code}\n' "https://speed.cloudflare.com/__down?measId=1&bytes=1200000"
+          for wait in 30 60 120; do sleep $wait; echo "after $wait s more: $(get 1200000)"; done
