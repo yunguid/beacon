@@ -12,9 +12,10 @@ Beacon is one native macOS app in one target. The folders under `Sources/Beacon/
 
 1. `WakeClock` is the one timer for all measurements. At each wake it tells `AppDelegate` which jobs are due: probes, the radio, or the byte counters and the menu bar.
 2. The work runs on other queues, and its results come back to the main thread.
-3. `AppDelegate` gives them to the health trackers and to `ConnectionWatch`. It computes the reports for the internet and the router once for each event. The menu, the fault finder, the history and the notifications therefore judge the same moment.
-4. `ConnectionWatch` returns history points, history events and alerts.
-5. `HistoryStore` writes the points and events, and `Notifier` shows the alerts.
+3. `AppDelegate` gives each result at once to the health trackers and to `ConnectionWatch`.
+4. With every tick, `refresh()` computes the reports for the internet and the router once. The menu, the fault finder, the history and the notifications all get these two, so they judge the same moment. A wake, a new network, a change of the radio and the opening of the menu cause a refresh at once. So does a result that is a sign of trouble, because the level changes then.
+5. `ConnectionWatch` returns history points, history events and alerts.
+6. `HistoryStore` writes the points and events, and `Notifier` shows the alerts.
 
 The decisions are in types that import only Foundation and get the time as a value. Tests can therefore play hours in milliseconds, also on Linux. The files that need AppKit, Network.framework or UserNotifications only translate.
 
@@ -23,7 +24,8 @@ The decisions are in types that import only Foundation and get the time as a val
 ### App
 
 - `main.swift` starts a command line mode or AppKit. `CLI.swift` owns the flags, the output and the exit codes. It uses the same monitoring types as the menu.
-- `AppDelegate` connects the parts, receives the events of macOS and builds the menu. It owns the current network, and decides when results are discarded and when history is written.
+- `AppDelegate` in `beacon.swift` connects the parts and receives the events of macOS. It owns the current network, and decides when results are discarded and when history is written.
+- `appmenu.swift` builds the menu and fills its rows. `speedtestmenu.swift` runs the speed test from the menu. Both are extensions of `AppDelegate`.
 
 ### Monitoring
 
@@ -36,7 +38,7 @@ The decisions are in types that import only Foundation and get the time as a val
 - `BandwidthTracker` turns byte counters into rates. `AppBandwidthMonitor` runs `nettop` and compares its counters with the totals of the interfaces. `ProcessAncestry` follows each process to its app.
 - `WiFiSource`, `WiFiMonitor`, `RoamDetector` and `WiFiReadout` read and describe the radio. See [Wi-Fi](#wi-fi).
 - `RouteCache` keeps the answers of `route`, `netstat` and `ipconfig` while the default routes are unchanged. These helpers then do not run at every check of the network.
-- `FaultFinder` names a place for one set of measurements. `DiagnosisTracker` keeps the answer steady over time.
+- `FaultFinder.find` is the decision table for the [place of a problem](HOW-IT-WORKS.md#where-a-problem-is). It turns one set of measurements into a row, and `FaultFinder.describe` gives the row its place, text and evidence. `DiagnosisTracker` keeps the state between updates and decides when the answer may change. The app uses only the tracker. `FaultFinder.diagnose` answers without waiting and is for tests.
 - `AlertPolicy` decides which notifications to send. `BeaconAlert` has the texts, and `AlertSettings` the two choices of the user.
 - `ConnectionWatch` joins what the parts measure. It owns the `DiagnosisTracker`, the `HistoryAccumulator`, the `AlertPolicy` and the `OutageLog`, which finds out when an outage began and ended.
 - `SpeedTest` measures transfers within a data budget. `SpeedTransport` supplies one connection, and `URLSessionSpeedTransport` implements it.
@@ -79,6 +81,7 @@ The HTTPS fallback over IPv4 and the speed test use URLSession. These checks do 
 - Website checks send `User-Agent: Mozilla/5.0 (compatible; Beacon)`. The login page check sends `CaptiveNetworkSupport/1.0 wispr`, as macOS does.
 - Headers have the same limit of 64 KB as the content.
 - Network.framework does not give up when it cannot connect. It waits for the network to change. A check says what is true now, so waiting ends it at once, and it counts as failed.
+- Network.framework also says nothing about a DNS server that stays silent. If time runs out before there is a connection, the check asks macOS for the name once, for at most one second. No answer means that the name was not found. A network that works never pays for this.
 - Before a failure counts, Beacon opens and closes a socket. If that fails, the check is unmeasured, because a lack of descriptors can look like many other errors.
 - After its deadline a fetch gets 2 seconds to report its end. Then the check is unmeasured.
 - The login page check does not ask how a reply ended. Half a login page is still a login page.
@@ -91,7 +94,7 @@ The HTTPS fallback over IPv4 and the speed test use URLSession. These checks do 
 - One check, when its connection went through a proxy anyway or macOS did not report how it connected. Nothing was sent on that connection.
 - The latency fallback over IPv6. It connects to an address and not to a name. It is not confirmed that Network.framework checks a certificate for that.
 
-The first case may be more careful than necessary. To find out, build once with `HTTPFetch.proxyIsConfigured` always false. Then repeat checks 19 and 20 of the [list for a real Mac](DEVELOPMENT.md#settings-of-the-network). If all website checks stay `ok`, the report of each connection is enough, and the rule can go.
+The first case may be more careful than necessary. To find out, build once with `HTTPFetch.proxyIsConfigured` always false. Then try the two [checks with a proxy](DEVELOPMENT.md#after-a-change-to-one-part). If all website checks stay `ok`, the report of each connection is enough, and the rule can go.
 
 ## Wi-Fi
 
@@ -113,7 +116,7 @@ CoreWLAN runs on one serial queue and not on the main thread:
 | The connection is interrupted | CoreWLAN reconnects. Beacon reads at once, because a change in between was not reported. |
 | The connection is closed for good | The next reading makes a new client, at most every 30 seconds. Until then there is no reading, because an empty answer would look like Wi-Fi off. |
 | macOS refuses the events | Readings go on as scheduled. Beacon asks for the events again once a minute. |
-| A request takes long | Readings that fall due in the meantime are left out. After 10 seconds the diagnostic log gets a warning. |
+| A request takes long | Readings that fall due in the meantime are left out. After 10 seconds the diagnostic log gets a warning. After 30 seconds the last signal no longer counts. |
 
 The SDK on the build machine can be older than the Mac that runs Beacon. The CoreWLAN enums are therefore mapped by raw value. Wi-Fi 7 is raw value 7. An unknown channel width is left out. The macOS 26.5 SDK has none for 320 MHz, and [Apple lists no Mac that uses it](https://support.apple.com/guide/deployment/dep268652e6c/web).
 
@@ -180,6 +183,7 @@ Beacon has no Dock icon, which needs some care:
 
 - Beacon is not the active app when its menu closes. `NSApp.activate()` alone may leave the window behind the active app. The controller therefore uses `activate(ignoringOtherApps:)` and `orderFrontRegardless()`.
 - There is no main menu for Command-W. The window handles it in `performKeyEquivalent(with:)`.
+- A menu bar app stays active without a window, and the keyboard would then go nowhere. When the window closes and Beacon has no other window in front, the previous app becomes active again.
 - The window opens on the current desktop, also beside an app in full screen.
 
 The charts have their own rules:
@@ -218,10 +222,9 @@ Beacon therefore calls `beginActivity` once at launch, with `.userInitiatedAllow
 
 ## Deliberate limits
 
-- `AppDelegate` is a broad point of integration. It still builds the menu and controls the speed test. A second frontend or a much larger menu would justify separate presenters.
+- `AppDelegate` is a broad point of integration, also after the menu and the speed test got files of their own. A second frontend or a much larger menu would justify separate presenters.
 - Some texts stay on result types, such as health labels and descriptions of the speed test.
 - The diagnostic log, the probe log, the route cache and the shared ping socket exist once in the process by design. They are not passed to every calculation.
 - A history query reads from the start of its range to the end of the file. After a change of the clock, later lines can be older. An hour of last month therefore costs as much as the whole month.
 - After the clock was set far ahead and corrected, queries read everything since then, until those lines are dropped. The result is correct and takes one to two seconds in the worst case.
 - If the app crashes while it drops old lines, a `.stats-….tmp` file of up to 22 MB for the history can stay in its folder. A later start removes it.
-- Only the first 2,048 bytes of a login page are read, as UTF-8. If the page uses another encoding, or the cut splits a character, the check says `unknown` instead of `portal`.

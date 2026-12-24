@@ -127,13 +127,12 @@ Events are written at once. The start of an outage is written when it is confirm
 
 If Beacon shows something unexpected, `Beacon.log` has the details. It is plain text, with the time in UTC, a level, a category in brackets and a message in each line. Console.app also lists it under Log Reports. It records:
 
-- the start and the end of each outage, each change of the [diagnosis](HOW-IT-WORKS.md#where-a-problem-is) and each roam
-- each change of access state or health band, with score, loss, jitter and latency. The bands are 95 to 100%, and then each ten points below.
+- [outages, places of a problem, roams and notifications](#events)
 - [probe results](#probe-results)
-- changes of the network, the Location permission and the notification permission, sleep and wake, and helpers that failed
+- each change of the health score to another band, with loss, jitter and latency. The bands are 95 to 100%, and then each ten points below.
+- changes of the network and of the Location permission, sleep and wake, and helpers that failed
 - each speed test, with connections, data used, timing and errors of both directions
-- a `heartbeat` line every 5 minutes, with uptime, open files, threads, memory, activity level and failure counters. `cpu` is the processor time of Beacon since its start, and `helpers_cpu` that of its helpers.
-- each notification that was handed to macOS, in the category `alert`
+- a [`heartbeat`](#heartbeat) every 5 minutes
 
 The log rotates at 10 MB and keeps two older files (`Beacon.1.log` and `Beacon.2.log`), so it takes about 30 MB. The summaries alone take a little over 1 MB a day. On a steady network that is about three weeks of history. Each change adds a minute or two of full detail.
 
@@ -143,11 +142,44 @@ Warnings and errors also go to the unified log of macOS:
 log show --last 1d --predicate 'subsystem == "io.github.yunguid.beacon"'
 ```
 
+### Events
+
+| Category | Line | Meaning |
+| --- | --- | --- |
+| `diagnosis` | `wifi \| The Wi-Fi signal is weak. … \| Internet loss 12% \| …` | Place, text and evidence of the [first row of the menu](USER-GUIDE.md#where-a-problem-is), each time the place or the text changes. New numbers alone are no change. |
+| `outage` | `started at 2026-12-24T05:00:00Z location=internet` | An outage was confirmed. The time in the text is its real start, which is earlier than the line. |
+| `outage` | `ended at 2026-12-24T05:12:00Z` | The internet works again since that time. |
+| `wifi` | `roam network=Example Network from 02:00:00:00:00:01 rssi=-78 channel=1 to 02:00:00:00:00:02 rssi=-55 channel=149` | A move to another access point. It is no change of network, so there is no `network` line and nothing starts again. |
+| `network` | `identity iface=en0 type=wifi network=Example Network …` | The Mac is on another network, and the measurements start again. |
+| `power` | `sleep`, `wake` | The Mac sleeps or wakes. |
+| `alert` | `notification permission: allowed` | The answer of macOS at launch, and each change that Beacon sees. Also `notAsked` and `blocked`. |
+| `alert` | `outage: The router does not answer. …` | A notification was handed to macOS. The other kinds are `recovery`, `unstable` and `weakWiFi`. |
+| `alert` | `outage not shown: …` | macOS refused it, for example because the user blocks notifications. |
+| `alert` | `notification permission not given: …` | The request for permission failed. The reason is from macOS. |
+
+### Heartbeat
+
+```text
+uptime=8.25h fds=24 threads=9 footprint=31.2MB last_probe=2s ago cpu=61.3s(0.21%) helpers_cpu=18.7s(0.06%) … level=normal
+```
+
+| Field | Meaning |
+| --- | --- |
+| `fds`, `threads`, `footprint` | Open files, threads and memory. They should stay level for weeks. |
+| `last_probe` | Time since the last probe result. It is short unless the Mac just woke. |
+| `cpu`, `helpers_cpu` | Processor time of Beacon and of its helper programs since the start, and its share of that time |
+| `launch_failures`, `proc_timeouts` | Helpers that did not start or took too long |
+| `wan_results`, `discarded_cycles` | Ping results, and results that were dropped because they belonged to an earlier network or a speed test |
+| `suppressed_log_lines` | Repeated warnings that were left out |
+| `level` | The [activity level](HOW-IT-WORKS.md#activity-levels): `menuOpen`, `trouble`, `normal` or `onBattery` |
+
+The numbers above are invented.
+
 ### Probe results
 
 A result that differs from the last one of its kind gets a line at once. Examples are a lost ping after replies, a failed website and a new health band. The results of the 30 seconds before it are written just above, marked `(recalled)` and with their own times. For the next 30 seconds every result gets a line.
 
-All results are also counted into one `summary` line a minute. It gives each kind and state, its count and its lowest, median and highest time. Results from an earlier network or from the time of a speed test are discarded.
+All results are also counted into one `summary` line a minute. `1.1.1.1 reply ×19 8.1/9.4/21.0ms` means 19 replies, with the lowest, the median and the highest time. Results from an earlier network or from the time of a speed test are discarded.
 
 A website or login page check says how it ended:
 
@@ -157,9 +189,9 @@ A website or login page check says how it ended:
 | `HTTP 302 unexpected body` | Another status or another page | failed |
 | `Connection refused`, `No route to host`, `Connection reset by peer`, `Network is down` | The connection could not be made, or it broke. | failed |
 | `no IPv6 route` | The Mac has no route to the IPv6 internet. | failed |
-| `timed out` | There was no complete reply before the deadline. | failed |
+| `timed out` | The name was found, but there was no complete reply before the deadline. | failed |
 | `TLS -9807` | Wrong certificate or another TLS error, with its number | failed |
-| `unresolved DNS -65554` | The name did not resolve. | failed, and marked as unresolved |
+| `unresolved DNS -65554` | The name was not found, or the DNS server did not answer. | failed, and marked as unresolved |
 | `not HTTP`, `bad header`, `bad chunk` and similar | Not a correct HTTP reply | failed |
 | `no reply`, `reply cut short` | The connection ended too early. | failed |
 | `reply too large` | More than 64 KB. For the login page check, a page this large with status 200 is a login page. | failed |
@@ -167,15 +199,4 @@ A website or login page check says how it ended:
 | `this Mac stalled` | The check did not end 2 seconds after its deadline. | unmeasured |
 | `cannot force IP version`, `no connection report` | macOS did not do or say what the check needs. | unmeasured |
 
-If [`curl` runs a check](ARCHITECTURE.md#website-checks), the log has its exit code instead. `curl 28` is a timeout, and `curl 6 unresolved` is a name that did not resolve. Both count as failed. `curl hung` and a code with the word `local` count as unmeasured.
-
-### Notifications
-
-| Line in the category `alert` | Meaning |
-| --- | --- |
-| `notification permission: allowed` | The answer of macOS at launch, and each change that Beacon sees. Also `notAsked` and `blocked`. |
-| `notification permission not given: …` | The request for permission failed. The reason is from macOS. |
-| `outage: The router does not answer. …` | A notification was handed to macOS. The other kinds are `recovery`, `unstable` and `weakWiFi`. |
-| `outage not shown: …` | macOS refused it, for example because the user blocks notifications. |
-
-These lines contain no network names.
+If [`curl` runs a check](ARCHITECTURE.md#website-checks), the log has its exit code instead. `curl 28` is a timeout, and `unresolved` behind a code means that the name was not found. Both count as failed. `curl hung` and a code with the word `local` count as unmeasured.

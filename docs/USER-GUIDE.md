@@ -8,7 +8,7 @@ The menu bar shows latency and connection health, for example `9ms │ 100%`.
 
 | Latency | Meaning |
 | --- | --- |
-| `24ms` | The time that a ping takes to the internet and back. It is the median of the last five rounds. |
+| `24ms` | The time that a small test packet, a ping, takes to the internet and back. It is the median of the last five rounds. |
 | `~180ms` | The network blocks pings, so this is the time to load a small web page instead. |
 | `✕` | There is no latency that Beacon trusts, or the last one is over a minute old. |
 
@@ -16,7 +16,7 @@ Some hotel and in-flight networks answer pings themselves. Beacon ignores such a
 
 **Connection health** estimates how well calls and other live work run on this connection. It covers the last minute, and newer measurements count more. A connection with 20ms latency, 50ms jitter and no loss scores 100%. With 5% loss the same connection scores 50%. The score is not a measured call quality.
 
-- A spinner takes the place of the score for the first seconds on a network.
+- A spinner takes the place of the score for about the first ten seconds on a network and after a wake.
 - A `⚠` means that something went wrong in the last seconds, such as lost replies, a jump in latency or websites that did not load.
 
 ## The menu
@@ -40,11 +40,61 @@ The rows from top to bottom:
 | **Options** | **Show throughput in menu bar**, the two switches for [notifications](#notifications) and **About Beacon** |
 | **Quit Beacon** | Nothing is measured until you open Beacon again |
 
-If your router does not answer pings, Beacon uses another protocol, and the row names it. If the router answers none, the row says unavailable.
-
 ### Where a problem is
 
-The first row names the most likely place of a problem, often with something to try, and shows the measurements behind it in small print.
+The first row says whether there is a problem, where it probably is and what you can try. The small print below it shows the measurements behind the answer:
+
+```text
+The Wi-Fi signal is weak. Move closer to the router.
+Internet loss 12% · Router loss 10% · Signal -80 dBm, noise -92 dBm
+```
+
+| The row begins with | What it means |
+| --- | --- |
+| **No problem found.** | Websites load, and little is lost or delayed. |
+| **The Wi-Fi signal is weak.** | Much is lost or delayed on the way to the router, and the signal is Weak. |
+| **The Wi-Fi signal is good, but the router responds badly.** | The same, but the signal is Good or Excellent. The router or a busy radio channel can be the cause. |
+| **The problem is between this Mac and the router.** | The same, but the signal does not show which of the two it is. |
+| **The connection to the router is unstable.** | The same over a cable. |
+| **The internet connection is poor.** | The way to the router is fine. The trouble is behind it, in the modem, the line or at the provider. |
+| **The internet connection is down.** | No website loads, and the router answers. |
+| **The router or the internet connection is down.** | No website loads, and there is no answer from the router either. |
+| **DNS is not working, so websites do not open.** | Servers answer, but the names of websites cannot be looked up. |
+| **Only IPv6 works, so many websites do not open.** | Only websites with the newer kind of internet address load. |
+| **This network needs a login.** | The network shows its login page instead of websites. |
+| **The connection has problems. The cause is not clear yet.** | Something is lost or delayed, and Beacon cannot say where. |
+| **Websites did not load. Checking again.** | One round of checks failed. The next one shows whether it was chance. |
+| **The quality of this connection cannot be measured.** | Websites load, but nothing answers the tests for loss and delay. |
+| **Checking the connection.** | There are not enough measurements yet. |
+
+Without a network, the row says so and names Wi-Fi or the cable. If the Mac goes online through a phone by USB or Bluetooth, the texts speak of the phone instead of the router. With a VPN they can advise you to try without it.
+
+Beacon would rather say “not clear yet” than name the wrong place, because a few lost packets can be chance. The more is lost, the sooner it knows:
+
+| Packets lost | Usual time until the place is named |
+| --- | --- |
+| All, so the internet is down | about 20 seconds |
+| 40% | about 1 minute |
+| 20% | 1.5 to 2.5 minutes |
+| 10% | 2.5 to 6 minutes |
+| 5% or less | usually “not clear yet” |
+
+### Internet health and Local router
+
+Both rows show a score, and below it the measurements of the last minute:
+
+```text
+ICMP · loss 0% · jitter 1ms · RTT 14ms
+```
+
+| Part | Meaning |
+| --- | --- |
+| ICMP | The kind of test. ICMP is an ordinary ping. HTTPS means that the network blocks pings. |
+| loss 0% | The share of tests that got no answer |
+| jitter 1ms | How much the time differs from one answer to the next. Much jitter makes calls choppy. |
+| RTT 14ms | Round-trip time: how long a test takes to the other side and back |
+
+If your router does not answer pings, Beacon tries DNS, TCP and DHCP INFORM, and the row names what worked. If the router answers none of them, the row says **unavailable**. Many routers do that, and it is no fault.
 
 ### When websites do not load
 
@@ -53,7 +103,7 @@ The first row names the most likely place of a problem, often with something to 
 | Message | Meaning | Score |
 | --- | --- | --- |
 | **internet sites unreachable** or **IPv4 internet unavailable** | No website loads, even if pings still work. | 0% |
-| **DNS not resolving names; pings still answer** | The names of websites are not found, but addresses still answer. | 0% |
+| **DNS not resolving names; pings still answer** | The names of websites cannot be looked up, but pings still answer. | 0% |
 | **IPv4 unavailable; IPv6 is working** | Websites load only over IPv6. Latency and health now describe that path. | A third, but at least 1% |
 | **websites failed · rechecking** or **DNS lookups failed · rechecking** | One round of checks failed. Beacon checks again before it counts as an outage. | Unchanged |
 
@@ -90,7 +140,7 @@ A value that macOS does not supply is left out.
 
 **Top apps** names up to three apps with their share of all traffic, such as `Top apps (~81%): Firefox`. Beacon measures this only while the menu is open. The last list stays there, marked **(stale)**, until a new one replaces it about four seconds after you open the menu. From then on the list covers the last ten seconds.
 
-**Peak** is the highest rate since you joined this network. It is an average over one second while the menu is open, and over about six seconds while it is closed. A short burst in the background therefore shows lower than it was.
+**Peak** is the highest rate since you joined this network, or a dash until there was traffic. It is an average over one second while the menu is open, and over about six seconds while it is closed. A short burst in the background therefore shows lower than it was.
 
 ## Speed test
 

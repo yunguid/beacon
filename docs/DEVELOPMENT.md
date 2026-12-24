@@ -20,7 +20,7 @@ make run
 | `make build` | Builds the optimized universal binary `build/Beacon` |
 | `make app` | Builds and updates `Beacon.app`. It is signed ad hoc unless `SIGN_ID` is set. |
 | `make run` | `make app`, and then opens the app. If Beacon already runs, quit it first. Otherwise the old copy stays. |
-| `make test` | Runs the Swift Testing suites, which need no internet |
+| `make test` | Runs the Swift Testing suites, which need no internet. See [Testing](#testing). |
 | `make test-build` | Tests the build scripts with a tiny Swift program |
 | `make check` | Builds, runs `./build/Beacon --sample` and checks that its last line is valid JSON. It uses the internet. |
 | `make dist` | Builds and signs the app, packs `dist/Beacon-<version>.zip` and prints its SHA-256 |
@@ -32,12 +32,11 @@ The default build is for `arm64` and `x86_64`, with macOS 14.0 as the oldest ver
 
 ### Incremental builds
 
-`make app` keeps object files and dependency records under `build/objects/<architecture>/`. It gives all source files to the [incremental mode of the Swift driver](https://github.com/swiftlang/swift/blob/main/docs/Driver.md#incremental-builds), which decides what to compile again. Four jobs run in parallel (`SWIFT_JOBS=4`). An unchanged build compiles, copies and signs nothing. An edit in one file compiles only that file for each architecture. The first import of an SDK and edits to widely used types take longer.
+`make app` compiles only what has changed. An unchanged build does nothing, and an edit in one file compiles that file for each architecture. [The Swift driver](https://github.com/swiftlang/swift/blob/main/docs/Driver.md#incremental-builds) decides what to compile again. The objects are in `build/objects/<architecture>/`.
 
-- Another compiler, SDK, deployment target or set of flags makes the old objects unusable, and they are dropped. A source file that is added, removed or renamed starts a rebuild. So does a deleted output.
-- Another `ARCHS` rebuilds the combined binary, and another `SIGN_ID` signs again. A change in the resources updates and signs the app without compiling.
+- Another compiler, SDK, deployment target or set of flags drops the old objects. A source file that is added, removed or renamed starts a rebuild. So does a deleted output.
 - A new binary is moved into place in one step, so a running copy can finish with the old one.
-- The scripts compare times in nanoseconds with `scripts/run-if-stale.py`. The `make` 3.81 of macOS compares whole seconds and can miss quick edits.
+- `scripts/run-if-stale.py` compares times in nanoseconds. The `make` 3.81 of macOS compares whole seconds and can miss quick edits.
 
 For a local build, `make app ARCHS=arm64` or `make app ARCHS=x86_64` builds one architecture. Keep both for `make dist` and releases. `make clean` is not needed for ordinary edits.
 
@@ -114,7 +113,17 @@ A reset of a tracker keeps its configuration. If you change the calibration of t
 
 ## Testing
 
-`make test` runs every suite. It needs local sockets and processes, so run it outside a strict sandbox. No test needs the internet or runs a real speed test. Some use the real system:
+`make test` runs every suite. On the Macs of GitHub it takes about eight minutes. They have only three cores and run one test at a time:
+
+```bash
+make test SWIFT_TEST_FLAGS=--no-parallel
+```
+
+Use the same flag on a Mac with few cores, or when the tests seem to hang. Some tests block a thread, and Swift runs tests on one thread for each core. While all of them are blocked, macOS starts no other work, and the tests wait for each other for ever.
+
+`make test SWIFT_TEST_FLAGS="--filter FaultFinderTests"` runs a part of the tests. Never set `TEST_FLAGS`. The Makefile keeps the paths of Swift Testing in it.
+
+The tests need local sockets and processes, so run them outside a strict sandbox. No test needs the internet or runs a real speed test. Some use the real system:
 
 - The ICMP tests ping `127.0.0.1` and the documentation address `192.0.2.1`, which never answers. That ping may leave the Mac.
 - The router protocol tests use sockets on the same Mac for DNS, TCP and DHCP replies.
@@ -122,21 +131,53 @@ A reset of a tracker keeps its configuration. If you change the calibration of t
 - The process tests start small helpers and look for leaks with `heap(1)`.
 - `HistoryWindowTests` open the real history window for a moment.
 
-`ProbeRhythmTests` run the real scheduler, router session, health trackers and timer rules on a simulated clock and network. `AppSamplingTests` run the whole life of `nettop` against a small script. `AlertPolicyTests` play written timelines and compare the full list of alerts. When you change a rule for notifications, add the timeline that shows why.
+`ProbeRhythmTests` run the real scheduler, router session, health trackers and timer rules on a simulated clock and network. `ConnectionWatchTests` and `AlertPolicyTests` play written timelines and compare the full list of outages and alerts. When you change a rule for notifications, add the timeline that shows why. `AppSamplingTests` run the whole life of `nettop` against a small script.
 
 Newer Command Line Tools keep a plugin of Swift Testing where the compiler does not look for it. `make test` passes that folder itself. If the compiler still misses `TestingMacros`, try `make test SWIFT_TEST_FLAGS="--build-system native"`.
 
+### Changing the fault finder
+
+`FaultFinderTests` follow [the table of places](HOW-IT-WORKS.md#where-a-problem-is) row by row, so change the table, the test and the code together. A second test goes through all combinations of inputs and checks each answer against what the evidence supports. The simulations at the end use random loss. In ten runs of each fault, no run may name a wrong place, and nine must name the right one in time.
+
+A change can look right and still make the answers worse, because loss is random. These are results of 100 simulated runs for each fault, on mains power. “Right” and “wrong” are shares of the time that the fault lasted.
+
+| Fault | Right | Wrong | Named after (half of the runs, nine of ten) |
+| --- | --- | --- | --- |
+| Link loses 10% | 73% | 0% | 144 s, 276 s |
+| Link loses 20% | 90% | 0.1% | 81 s, 144 s |
+| Link loses 40% | 90% | 0% | 42 s, 75 s |
+| Internet loses 10% | 65% | 0% | 226 s, 367 s |
+| Internet loses 20% | 87% | 0% | 121 s, 155 s |
+| Internet loses 20%, link 2% | 84% | 0.1% | 118 s, 213 s |
+| Internet delay of 300 ms | 88% | 0% | 62 s, 158 s |
+| Outage of 90 s, link or internet | 75 to 77% | 0% | 21 s, 24 s |
+| Internet loses 20%, router known to drop 10% to 40% | 0%, always “not clear” | 0 to 0.5% | |
+| Internet loses 20%, router drops 30% from the start | 0% | 90% | |
+
+On battery the probes are further apart until there is trouble, so loss of about 10% is named less often.
+
+These limits in `FaultFinderConfig` come from the same simulations:
+
+| Limit | Value | Reason |
+| --- | --- | --- |
+| `loss` | 3% | One lost internet ping reads as just under 3%. |
+| `delayPenalty` | 10% of the score | That is about 380 ms of delay, or 100 ms with 140 ms of jitter. Normal connections stay far below. |
+| `endShare` | 0.6 | With one limit for start and end, the row changed five times as often at 300 ms. It then named the place only half of the time. |
+| `margin` | 0.35 | About three lost router probes. With 0.25, chance named a wrong place more often. With 0.45, naming took about a quarter longer. |
+| `ownLossHalfLife` | 3 minutes | With 10 minutes Beacon learned too slowly how much a router usually drops. With 1 minute, normal loss made good routers look unreliable. |
+| `holdFor` | 10 seconds | With 5 seconds the row changed two to three times as often under heavy loss. |
+
 ## Checks on a real Mac
 
-Tests cannot show whether macOS behaves as expected. This list can. It is written for one person, one sitting and the first look at the app. Follow the order, because later checks use what earlier ones set up. The last one measures for two hours and needs nobody.
+Tests cannot show whether macOS behaves as expected. This list can. [The first hour](#the-first-hour) has the checks that could show a serious mistake, and half of it is waiting. [The comparison with NetMenu](#compare-with-netmenu) takes another hour and needs nobody. Then there is [a list for the next days](#over-the-next-days), and one for later, [after a change to one part](#after-a-change-to-one-part).
 
-You need a MacBook with macOS 14 or later, Wi-Fi, and a router whose internet cable you can unplug. On another Mac, skip the steps with a battery and a lid.
+You need a MacBook with macOS 14 or later, Wi-Fi, and a router whose internet cable you can unplug. On another Mac, skip the checks with a lid and a battery.
 
 If something differs from the text, write down the number of the check, the time, and the lines of the log around it. The times in the log are in UTC. The log contains network names and identifiers of access points. Remove them before you publish anything.
 
-### Build and start
+### The first hour
 
-1. Open Terminal and get the code. If the tools are missing, run `xcode-select --install` first.
+1. **The tests pass.** Get the code and run them. That can take ten minutes, and a history window may appear for a moment. If nothing happens for some minutes, stop with Control-C and use the flag from [Testing](#testing).
 
    ```bash
    git clone https://github.com/yunguid/beacon.git
@@ -144,174 +185,131 @@ If something differs from the text, write down the number of the check, the time
    make test
    ```
 
-   Every suite passes. A history window may appear for a moment.
+2. **The website checks work.** Run `make check`. The `probe:` line has `www.fastly.com=ok`, `www.google.com=ok` and `portal=internet`. The `wifi:` line has a rating and the values of your Wi-Fi.
 
-2. Run `make check`. The `probe:` line has `www.fastly.com=ok`, `www.google.com=ok` and `portal=internet`. The `wifi:` line shows a rating and the values of your Wi-Fi. No error follows the JSON in the last line.
-
-3. Run `make app`. It ends without an error, and `Beacon.app` is in the folder.
-
-4. Open a second Terminal window for the log and leave it open. The file does not exist yet, so the command waits for it.
+3. **Beacon starts.** Open a second Terminal window for the log and leave it open. The file does not exist yet, so the command waits for it.
 
    ```bash
    tail -F ~/Library/Logs/Beacon/Beacon.log
    ```
 
-5. Run `make run` in the first window. The menu bar shows `…`. After a few seconds it shows a latency with a spinner, and soon after that something like `9ms │ 100%`.
+   Run `make run` in the first window. macOS asks for Location, and after your answer for Notifications. From macOS 15 it also asks for access to the local network, before or after one of these. Allow all three. Within about 15 seconds the menu bar shows something like `9ms │ 100%`. The log says `location access: granted` and `notification permission: allowed`.
 
-6. macOS asks for Location, for Notifications and, from macOS 15, for access to the local network. Allow all three. The log says `location access: granted` and `notification permission: allowed`.
+4. **The menu is right.** Click the menu bar item. On a good connection the first row says **No problem found.** and both scores are near 100%. The Wi-Fi row has a rating and two lines of values. If **Local router** is unavailable, look in **System Settings → Privacy & Security → Local Network** whether Beacon is allowed. Then start a large download in a browser and leave the menu open. After about four seconds **Top apps** names the browser.
 
-### Read the menu
+5. **An outage is found.** Unplug the cable that brings the internet into your router, so that Wi-Fi stays connected. Note the time. Within about 30 seconds the score is 0%, and the first row says that the internet connection is down. **Local router** stays good. Within about a minute one **No internet connection** comes. If the first row asks for a login instead, your router shows a page of its own while it is offline. Write that down.
 
-7. Click the menu bar item. Compare the rows with [the table in the user guide](USER-GUIDE.md#the-menu). On a good connection the first row says that no problem was found, and both health rows show a score near 100%. The Wi-Fi row has a rating and two lines of values.
+6. **The history has the same outage.** Click the notification. The history window opens in front and shows the outage from the moment when you unplugged the cable, not from the notification on. Its row says **Still going**. Plug the cable in. About 20 seconds after the internet works, one **Back online** comes, and the outage gets its end.
 
-8. Start a large download in a browser. Then open the menu and leave it open for a minute. **Traffic** changes about every five seconds. **Top apps** has a first list after about four seconds and then changes at most every ten seconds.
+7. **A silent DNS server is named.** The first command shows your present DNS servers, so write them down if there are any. The second one names a server that never answers. Within about a minute the first row says that DNS is not working. The last command puts the setting back. If you had servers of your own, name them instead of `Empty`. The score is back within a minute. The service may have another name than `Wi-Fi`, which `networksetup -listallnetworkservices` shows.
 
-9. Click **Run speed test**. The menu stays open and shows the progress. The result comes after 5 to 30 seconds, and then the row counts down from 60.
+   ```bash
+   networksetup -getdnsservers Wi-Fi
+   networksetup -setdnsservers Wi-Fi 192.0.2.1
+   networksetup -setdnsservers Wi-Fi Empty
+   ```
 
-10. Turn on **Options → Show throughput in menu bar**. The rates appear in the menu bar. Turn off **Show notifications**. Now you cannot choose **Show weak Wi-Fi notifications**. Turn notifications on again.
+8. **Wi-Fi off is no outage.** Switch Wi-Fi off for a minute. The Wi-Fi row says **Off** at once, and the first row says that Wi-Fi is off. No notification comes. Switch it on again. Within seconds the latency is back.
 
-11. Run this command in the first window. Open and close the menu quickly 20 times. The number is never above 1. Close the menu for good, and it is 0 within a second. Stop the command with Control-C.
+9. **Sleep is no outage.** Close the lid for ten minutes and open it. The latency is back within seconds, and no notification comes. The history shows a gap for that time and no outage.
 
-    ```bash
-    while sleep 0.2; do pgrep -x nettop | wc -l; done
-    ```
-
-12. Run this command for a minute with the menu closed. It prints nothing, because the website checks need no helper. Another program that uses `curl` would show here too.
-
-    ```bash
-    while sleep 0.2; do pgrep -lx curl; done
-    ```
-
-### Wi-Fi
-
-13. Switch Wi-Fi off. The Wi-Fi row says **Off** at once, and the first row says that Wi-Fi is off. Wait a minute. No notification comes. Switch Wi-Fi on again. Within a few seconds the rating and the latency are back. The log does not repeat warnings with `[icmp]`.
-
-14. Walk from one access point of your network to another. If there is only one, walk away until the Wi-Fi row shows another band. The log has one line for each roam. The score and the peak do not start again.
-
-15. Run `sudo killall airportd`. Wi-Fi can drop for a moment. The log has a line with `[wifi]` about the connection to the service, and the Wi-Fi row goes on.
-
-### Settings of the network
-
-These checks change settings of macOS. Each one ends with the command that puts the setting back. The service may have another name than `Wi-Fi`. `networksetup -listallnetworkservices` shows it. If a command asks for an administrator, put `sudo` in front of it.
-
-16. Look at your present settings and write them down. If you use IPv6, DNS or proxy settings of your own, put back those and not the ones below.
+10. **Beacon goes on while it is hidden.** Put another app in full screen for ten minutes, such as a video. Then run this command. It prints one line for every minute, with about 20 replies in each.
 
     ```bash
-    networksetup -getinfo Wi-Fi
-    networksetup -getdnsservers Wi-Fi
-    networksetup -getwebproxy Wi-Fi
-    networksetup -getsecurewebproxy Wi-Fi
-    networksetup -getautoproxyurl Wi-Fi
+    grep summary ~/Library/Logs/Beacon/Beacon.log | tail -n 10 | sed -E 's/ .*(1\.1\.1\.1 reply ×[0-9]+).*/ \1/'
     ```
 
-17. Run `networksetup -setv6off Wi-Fi`. In the log, the IPv6 checks say `FAIL(no IPv6 route,0.00s)`, and the IPv4 checks stay `ok`. The menu shows no warning. Then run `networksetup -setv6automatic Wi-Fi`.
+11. **On battery it does less.** Unplug the charger, close the menu and wait three minutes. The same command now shows about 6 replies in the last lines.
 
-18. Run `networksetup -setdnsservers Wi-Fi 192.0.2.1`. That server never answers. The website checks fail within 8 seconds with `unresolved DNS` or `timed out`. If both sites say `unresolved DNS`, the menu names DNS as the fault within about 20 seconds. Then run `networksetup -setdnsservers Wi-Fi Empty`. The score comes back within half a minute.
-
-19. Set a proxy that does not work, and run the loop from check 12 again for a minute. Browsers now fail. All checks in the log stay `ok`, and the loop shows `curl`.
+12. **The closed menu starts no helpers.** Run this command and leave the menu closed for a minute. No number stands behind the two names, unless another program uses `curl`. Open and close the menu quickly 20 times. There is never more than one number behind `nettop`, and it is gone within a second after the menu closed. Stop the command with Control-C.
 
     ```bash
-    networksetup -setwebproxy Wi-Fi 127.0.0.1 9
-    networksetup -setsecurewebproxy Wi-Fi 127.0.0.1 9
+    while sleep 0.2; do echo nettop: $(pgrep -x nettop) curl: $(pgrep -x curl); done
     ```
 
-    Switch both off. The checks stay `ok`, and `curl` is gone.
+13. **The history window gives the keyboard back.** Click into a text in another app, then choose **History…** in the menu of Beacon. The window opens in front. Press Command-W. The window closes, and what you type goes into the other app again.
 
-    ```bash
-    networksetup -setwebproxystate Wi-Fi off
-    networksetup -setsecurewebproxystate Wi-Fi off
-    ```
+14. **The speed test is plausible.** Click **Run speed test**. The menu stays open, and the result comes after 5 to 30 seconds. It is close to what `speed.cloudflare.com` shows in a browser.
 
-20. Repeat this with a proxy script, which you set with `networksetup -setautoproxyurl Wi-Fi http://127.0.0.1:9/proxy.pac`. The result is the same. Then run `networksetup -setautoproxystate Wi-Fi off`.
+### Compare with NetMenu
 
-21. If you have iCloud Private Relay, switch it on. All checks stay `ok`. If the loop shows `curl` every 15 seconds, write that down. The result is right, but each of these checks costs a process.
-
-22. Imitate a login page. The log says `portal portal` within half a minute. The score stays, because websites still load.
-
-    ```bash
-    mkdir -p /tmp/portal && echo "Please sign in" > /tmp/portal/hotspot-detect.html
-    printf '127.0.0.1 captive.apple.com\n::1 captive.apple.com\n' | sudo tee -a /etc/hosts
-    sudo python3 -m http.server 80 --bind 127.0.0.1 --directory /tmp/portal
-    ```
-
-    Stop the server with Control-C and remove both lines. The log says `portal internet` again.
-
-    ```bash
-    sudo sed -i '' '/captive.apple.com/d' /etc/hosts
-    ```
-
-    A hotel or a cafe shows the real case. Join its network and do not sign in. No website line says `ok`, the first row asks you to sign in, and after two minutes one **Login needed** comes. After you sign in, **Back online** follows.
-
-### An outage
-
-23. Quit Beacon, run `make run` and wait a minute. Beacon then forgets the outages of the earlier checks, which would delay the next notification.
-
-24. Unplug the internet side of the router, so that Wi-Fi stays connected. Note the time. Within about 30 seconds the score is 0%, and the first row says that the internet connection is down. The row of the router stays good. Within a minute one **No internet connection** comes.
-
-25. Click the notification. The history window opens in front. The last hour shows a shaded outage that starts when you unplugged the cable, not when the notification came. Its row below the charts says **Still going**.
-
-26. Plug the cable in again. About 20 seconds after the internet works, **Back online** comes. Do not click it yet. The log has the start and the end of the outage.
-
-27. Quit Beacon from its menu. Then click **Back online** in Notification Center. Beacon starts and opens the history window. The outage has an end now.
-
-28. Open **System Settings → Notifications** and block Beacon. Open the menu. **Options** has the row **Notifications are blocked in System Settings…**, and a click opens that page. Allow Beacon again. When you open the menu the next time, the row is gone.
-
-### The history window
-
-29. Make another app active, and choose **History…** in the menu. The window is in front, and Command-W closes it. Open it again.
-
-30. Move the pointer over the charts. The upright line stands at the same time in all three, on a bend of the lines.
-
-31. Compare light and dark mode, and a small and a large window. No text is cut off.
-
-32. Close the window. In Activity Monitor, Beacon uses no more processor time than before.
-
-### Battery, sleep and App Nap
-
-33. Unplug the charger and close the menu. After about 20 seconds without trouble, Beacon probes more slowly. The next full `summary` line counts about 6 replies for each ping target instead of 20. Plug the charger in and switch on Low Power Mode. The result is the same. Switch it off again.
-
-34. Switch Wi-Fi off for a minute, and close the lid for ten. No notification comes, also not after you open the lid and switch Wi-Fi on. The latency comes back within seconds. The history shows a gap and no outage.
-
-35. Put another app in full screen for ten minutes. In Activity Monitor, tab **Energy**, the column **App Nap** says No for Beacon. The log has a `summary` line for every minute, with the usual number of replies.
-
-### After a rebuild
-
-36. Quit Beacon and run `make run ARCHS=$(uname -m)`. This makes an app with another ad hoc signature. Write down which permissions macOS asks for again, and whether notifications still come. [Code signing](#code-signing) has the remedy.
-
-### Processor time
-
-37. Compare Beacon with the original NetMenu. The goal is at most half of its processor time. The last commit of NetMenu is part of this repository.
+15. **Beacon needs at most half of the processor time.** The last commit of NetMenu is part of this repository.
 
     ```bash
     git worktree add ../netmenu c6a9bd0
     make -C ../netmenu app ARCHS=$(uname -m)
     ```
 
-    Quit Beacon, keep the charger connected and leave the menu closed. Run one app at a time, because each ping socket also receives the replies of the other app. Let each run for an hour on the same network, while the Mac does the same work or none. NetMenu asks for its own permissions. Allow them too.
+    Quit Beacon, connect the charger and leave the menu closed. Run one app at a time, each for half an hour on the same network, while the Mac does the same work or none. NetMenu asks for its own permissions. Allow them too.
 
     ```bash
-    open ../netmenu/NetMenu.app && caffeinate -i -t 3700
+    open ../netmenu/NetMenu.app && caffeinate -i -t 1900
     grep heartbeat ~/Library/Logs/NetMenu/NetMenu.log | tail -n 1
     ```
 
     Quit NetMenu, and do the same with Beacon.
 
     ```bash
-    open Beacon.app && caffeinate -i -t 3700
+    open Beacon.app && caffeinate -i -t 1900
     grep heartbeat ~/Library/Logs/Beacon/Beacon.log | tail -n 1
     ```
 
-    In both lines, add the percentages after `cpu` and `helpers_cpu`. The sum for Beacon is at most half of the sum for NetMenu. If you can, let Beacon run overnight. The values of `fds`, `threads` and `footprint` in its heartbeat lines then stay level.
-
-    Remove the copy of NetMenu when you are done. Its records are in `~/Library/Logs/NetMenu` and `~/Library/Application Support/NetMenu`.
+    In both lines, add the percentages behind `cpu` and `helpers_cpu`. The sum for Beacon is at most half of the sum for NetMenu. Then remove the copy. The records of NetMenu are in `~/Library/Logs/NetMenu` and `~/Library/Application Support/NetMenu`.
 
     ```bash
     git worktree remove --force ../netmenu
     ```
 
+### Over the next days
+
+Leave Beacon running, and look at these when they happen:
+
+| When | What should happen |
+| --- | --- |
+| After a night, and again after a week | In the [`heartbeat` lines](LOGS.md#heartbeat) of the log, `fds`, `threads` and `footprint` stay level. |
+| After a day in which the Mac slept many times | No **Connection keeps dropping** came, and the history shows no outage just after a wake. |
+| In a hotel or a cafe | Before you sign in, the first row asks for a login, and after two minutes one **Login needed** comes. After you sign in, **Back online** follows. |
+| When you walk from one access point to another | The log has one `roam` line for each move. The score and the peak go on. |
+| When you sit far from the router | After five minutes with a Weak signal, one **Weak Wi-Fi signal** comes. |
+| When you change to a cable, a phone or a VPN | The latency is back within seconds. The history shows a change of network and no outage. |
+| When the internet really fails | One notification comes, and the history has the right times and place. |
+| After you have built a new version | Write down which permissions macOS asks for again. [Code signing](#code-signing) has the remedy. |
+| Always | Each notification was worth it. If not, write down which one. |
+
+### After a change to one part
+
+These checks matter only when that part has changed. Some change settings of macOS, and the text says how to put them back.
+
+| Part | What to do | What to expect |
+| --- | --- | --- |
+| Proxy | Name a proxy that does not work: `networksetup -setwebproxy Wi-Fi 127.0.0.1 9` and `networksetup -setsecurewebproxy Wi-Fi 127.0.0.1 9`. At the end run `networksetup -setwebproxystate Wi-Fi off` and `networksetup -setsecurewebproxystate Wi-Fi off`. | Browsers fail, but all website checks in the log stay `ok`. The command from check 12 shows `curl`, and no longer after the end. |
+| Proxy script | `networksetup -setautoproxyurl Wi-Fi http://127.0.0.1:9/proxy.pac`, and at the end `networksetup -setautoproxystate Wi-Fi off` | The same |
+| iCloud Private Relay | Switch it on. | All checks stay `ok`. If `curl` shows every 15 seconds, the results are right, but each check costs a process. |
+| IPv6 | `networksetup -setv6off Wi-Fi`, and at the end `networksetup -setv6automatic Wi-Fi` | The IPv6 checks say `FAIL(no IPv6 route,0.00s)`, the IPv4 checks stay `ok`, and the menu shows no warning. |
+| Login page | [Imitate one](#imitate-a-login-page) | The log says `portal portal` within half a minute. The score stays, because websites still load. |
+| Reading Wi-Fi | `sudo killall airportd`. Wi-Fi can drop for a moment. | The log has a `[wifi]` line about the service, and the Wi-Fi row goes on. |
+| Pings | Switch Wi-Fi off and on, and let the Mac sleep. | The latency comes back, and the log does not repeat warnings with `[icmp]`. |
+| History window | Try light and dark mode and a small and a large window, and move the pointer over the charts. | No text is cut off. The upright line stands at the same time in all three charts. |
+| Permission for notifications | Block Beacon under **System Settings → Notifications** and open the menu. | **Options** has the row **Notifications are blocked in System Settings…**, and a click opens that page. |
+| Click on a notification | Quit Beacon, then click an old notification of it. | Beacon starts and opens the history window. |
+
+#### Imitate a login page
+
+```bash
+mkdir -p /tmp/portal && echo "Please sign in" > /tmp/portal/hotspot-detect.html
+printf '127.0.0.1 captive.apple.com\n::1 captive.apple.com\n' | sudo tee -a /etc/hosts
+sudo python3 -m http.server 80 --bind 127.0.0.1 --directory /tmp/portal
+```
+
+Stop the server with Control-C and remove both lines. The log says `portal internet` again.
+
+```bash
+sudo sed -i '' '/captive.apple.com/d' /etc/hosts
+```
+
 ## Code signing
 
-Builds are signed ad hoc by default (`SIGN_ID=-`). macOS ties the permissions of an app to its signature, and an ad hoc signature changes with every build. macOS can therefore ask for Location, Local Network or Notifications again. An identity of your own keeps the signature stable:
+macOS ties the permissions of an app to its signature. Builds are signed ad hoc by default (`SIGN_ID=-`), and such a signature changes with every build. macOS can therefore ask for the permissions again. An identity of your own keeps the signature stable:
 
 1. Open **Keychain Access → Certificate Assistant → Create a Certificate**.
 2. Name it `beacon-selfsign` and set the type to **Code Signing**.

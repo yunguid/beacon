@@ -17,11 +17,11 @@ You need the Xcode Command Line Tools with Swift 6 or later.
 ```bash
 git clone https://github.com/yunguid/beacon.git
 cd beacon
-make test   # run the tests
+make test   # run the tests, which takes some minutes
 make run    # build and open Beacon.app
 ```
 
-[Development](docs/DEVELOPMENT.md) has the other commands. It also has a list of [checks on a real Mac](docs/DEVELOPMENT.md#checks-on-a-real-mac) for the first start.
+[Development](docs/DEVELOPMENT.md) has the other commands. It also has [checks for the first hour on a real Mac](docs/DEVELOPMENT.md#the-first-hour).
 
 ### Not notarized
 
@@ -33,12 +33,12 @@ Beacon is not notarized. That means that Apple has not checked it for malicious 
 
 ## Permissions
 
-All three are optional. macOS asks for them when Beacon runs for the first time.
+All three are optional. macOS asks for them when Beacon runs for the first time: for Location first, and for Notifications after your answer. The question about the local network can come before or after them.
 
 | Permission | Used for | Without it |
 | --- | --- | --- |
 | Location | The name and the access point of the Wi-Fi network | The history and the logs can lack the network name, and Beacon cannot see a move to another access point. |
-| Local Network (macOS 15 or later) | Router checks | The health of the router may be unavailable. |
+| Local Network (macOS 15 or later) | Checks of your router | The health of the router can be unavailable. Beacon can then say less often where a problem is. |
 | Notifications | News about outages and a weak signal | Nothing pops up. The menu and the history still show both. |
 
 Everything that Beacon records stays on your Mac.

@@ -10,13 +10,13 @@ Two goals decide most questions: low cost in the background, and correct behavio
 
 | Command | Use |
 | --- | --- |
-| `make test` | Swift Testing suites. Needs no internet. |
+| `make test` | Swift Testing suites. Needs no internet. Takes some minutes. |
 | `make test-build` | Tests for the build scripts |
 | `make app` | Build and sign `Beacon.app` (universal, ad hoc) |
 | `make check` | One real round of probes on the command line. Uses the internet. |
 | `make dist` | Release zip |
 
-`make test` after a change under `Sources/` or `Tests/` is the cheapest way to catch a regression. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the rest.
+`make test` after a change under `Sources/` or `Tests/` is the cheapest way to catch a regression. On a Mac with few cores, run `make test SWIFT_TEST_FLAGS=--no-parallel`, or the tests can wait for each other for ever. Never set `TEST_FLAGS`, because the Makefile keeps the paths of Swift Testing in it. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#testing) for the rest.
 
 ## Where things are
 
@@ -36,7 +36,9 @@ Two goals decide most questions: low cost in the background, and correct behavio
 | What becomes an outage, a history point or an alert | `Monitoring/connectionwatch.swift`, `alertpolicy.swift` |
 | History files and queries | `Support/historystore.swift`, `historyaccumulator.swift` |
 | The history window | `UI/historymodel.swift` for rules and texts, `historywindow.swift` for drawing |
-| Menu rows and the menu bar item | `UI/menureadout.swift`, `UI/statusbar.swift`, `App/beacon.swift` |
+| Menu rows, and the menu bar item | `App/appmenu.swift`, `UI/menureadout.swift`, and `UI/statusbar.swift` |
+| The speed test, and its row | `Monitoring/speedtest.swift`, and `App/speedtestmenu.swift` |
+| What happens at launch, sleep, wake and a new network | `App/beacon.swift` |
 
 ## Ask the owner first
 
@@ -68,7 +70,7 @@ Each of these answers a specific failure. They can change, but a change should a
 ### Where decisions live
 
 - Rules are in files that import only Foundation, so that [tests can play them](docs/ARCHITECTURE.md#how-a-measurement-travels). Files that need AppKit, Network.framework or UserNotifications stay thin, because nothing tests them well.
-- The reports for the internet and the router are computed once for each event. The menu, the history and the alerts then never contradict each other. One rule decides whether the internet is down.
+- `refresh()` in `App/beacon.swift` computes the reports for the internet and the router once for each update. The menu, the history and the alerts then never contradict each other. One rule decides whether the internet is down.
 - Notifications say too little rather than too much. People switch off an app that warns too often. A new alert needs a timeline in `AlertPolicyTests` that shows how often it comes on a bad day.
 - Limits live in [`Configuration`](docs/DEVELOPMENT.md#configuration) and not at the call sites, so that tests can replace them.
 
@@ -88,6 +90,8 @@ Facts about the platform that have cost time before:
 - The app runs for weeks. `runProcess` gives a helper a deadline, reaps it and closes its pipes. Long loops are wrapped in `autoreleasepool`, because Foundation objects otherwise pile up on queues that never return.
 - `/bin/sh` starts itself again as another shell just after launch, which breaks tests that depend on the identity of a process. `/bin/bash` does not.
 - `#expect` of Swift Testing cannot wrap a call to a mutating method. Assign the result first.
+- Swift runs tests on one thread for each core. A test that blocks takes one of them. While all of them are blocked, macOS starts nothing on the global queues, and tests that wait for such work wait for ever. The Macs of GitHub have three cores.
+- Two mistakes compile on Linux and fail on a Mac. One is a call through `?` that changes a struct while an argument reads the same struct, as in `places[key]?.add(1, config: config)`. Copy the value into a local constant first. The other is a method of `AppDelegate` without `@MainActor` that calls something marked `@MainActor`. Only the methods of the delegate protocols belong to the main actor by themselves.
 
 ## Design
 
@@ -117,7 +121,9 @@ The style is short sentences in plain English, with one idea each. There are no 
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` builds and tests pull requests on the Mac runners of GitHub, on two macOS versions. A Linux session cannot build the app. Say that a change is unbuilt until this check passes. A job that ends with "not acquired by Runner" says nothing about the code, because GitHub had no free Mac.
+`.github/workflows/ci.yml` builds and tests pull requests on the Mac runners of GitHub, on two macOS versions. The tests run one at a time there, which takes about eight minutes. The log names each test when it starts, so the last name belongs to a test that hangs. A pull request that changes only documents starts no run.
+
+A Linux session cannot build the app. Say that a change is unbuilt until this check passes. A job that ends with "not acquired by Runner" says nothing about the code, because GitHub had no free Mac.
 
 ## The repository is public
 
@@ -133,7 +139,7 @@ Test data uses invented names and addresses.
 ## Working in parallel
 
 - `Sources/Beacon/Shared/` holds the types that the parts agree on. Changing one affects every open branch, so propose it before you do it.
-- `App/beacon.swift` connects everything. Only the integration change edits it. Put new behavior in its own file, with a small entry point that integration can call.
+- `App/beacon.swift` connects everything, so only one branch at a time should edit it. Put new behavior in its own file, with a small entry point that can be called from there.
 - `SampleHistory` is invented data for tests and UI work. The shipped menu must not show it.
 
 ## Checking a change in the real app
