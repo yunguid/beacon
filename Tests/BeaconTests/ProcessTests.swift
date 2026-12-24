@@ -142,6 +142,44 @@ import Testing
         #expect(Watchdog.problems(r, limits: .init()).count == 1)
     }
 
+    /// The watchdog as it runs: a check every minute, each of them up to `watchdogLeeway` late, and a
+    /// main thread that answers at once except in `stall`. Returns when and for how long it was silent.
+    private func checks(_ late: (Int) -> TimeInterval, stall: Range<TimeInterval>, minutes: Int = 40) -> [(at: TimeInterval, silent: TimeInterval)] {
+        let limits = ReliabilityConfig()
+        var main = Watchdog.MainThread(at: 0), answerAt = TimeInterval.infinity
+        return (1...minutes).map { minute in
+            let now = Double(minute) * limits.watchdogInterval + late(minute)
+            if answerAt <= now { main.answered(); answerAt = .infinity }
+            let silent = main.check(at: now, interval: limits.watchdogInterval)
+            answerAt = min(answerAt, stall.contains(now) ? stall.upperBound : now)
+            return (now, silent)
+        }
+    }
+
+    @Test func onlyAMainThreadThatIsSilentForTheWholeLimitCountsAsHung() throws {
+        let limits = ReliabilityConfig(), leeway = limits.watchdogLeeway
+        // Each check on time, each one late, and changing from one to the other.
+        for late: (Int) -> TimeInterval in [{ _ in 0 }, { _ in leeway }, { $0 % 2 == 0 ? 0 : leeway }, { $0 % 3 == 0 ? leeway : 0 }] {
+            for start in stride(from: 300.0, to: 480, by: 7) {
+                // A Mac that is only busy.
+                for length in [31, 55, 90, limits.mainHang] {
+                    let longest = checks(late, stall: start..<start + length).map(\.silent).max()
+                    #expect(try #require(longest) <= limits.mainHang, "busy for \(length) s from \(start)")
+                }
+                // An app that hangs is found within five minutes.
+                let found = try #require(checks(late, stall: start..<(.infinity)).first { $0.silent > limits.mainHang })
+                #expect(found.at - start <= 300)
+            }
+        }
+    }
+
+    @Test func sleepIsNoSilenceOfTheMainThread() {
+        var main = Watchdog.MainThread(at: 0)
+        // The Mac falls asleep after the first check, before the main thread can answer.
+        let silences = [60.0, 30_000, 30_090].map { main.check(at: $0, interval: 60) }
+        #expect(silences == [0, 0, 90])
+    }
+
     @Test func learningTheNameOfTheSameLinkIsNotANetworkChange() {
         let unnamed = Identity(iface: "en0", type: NetType.wifi, network: PortName.wifi, bssid: nil, router: "192.168.8.1",
                                rssi: nil, noise: nil, txRate: nil, channel: nil)
