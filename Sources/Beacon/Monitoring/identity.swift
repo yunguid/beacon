@@ -1,5 +1,4 @@
 import Foundation
-import CoreWLAN
 
 private enum InterfaceKind {
     static let vpnPrefixes = ["utun", "ipsec", "ppp"]
@@ -234,22 +233,11 @@ private func runIpconfig(_ iface: String) -> RouteCache.Asked<String?> {
     return (isRedactedSSID(ssid) ? nil : ssid, result.succeeded)
 }
 
-/// CoreWLAN is touchy off-main; hop to main briefly for CW* reads only.
-func wifiDetails(iface: String) -> (ssid: String?, bssid: String?, rssi: Int?, noise: Int?, txRate: Double?, channel: Int?) {
-    var result: (String?, String?, Int?, Int?, Double?, Int?) = (nil, nil, nil, nil, nil, nil)
-    let work = {
-        guard let cw = CWWiFiClient.shared().interface(withName: iface) else { return }
-        // Before Location access resolves, macOS returns a placeholder instead of the name.
-        result.0 = cw.ssid().flatMap { isRedactedSSID($0) ? nil : $0 }
-        result.1 = cw.bssid()
-        let r = cw.rssiValue(); if r != 0 { result.2 = r }
-        let n = cw.noiseMeasurement(); if n != 0 { result.3 = n }
-        let tr = cw.transmitRate(); if tr > 0 { result.4 = tr }
-        result.5 = cw.wlanChannel()?.channelNumber
-    }
-    if Thread.isMainThread { work() }
-    else { DispatchQueue.main.sync(execute: work) }
-    return result
+/// The current link, or nil without one. Call it on a background queue. It waits when the Wi-Fi
+/// service of macOS is slow, because an answer without the access point would look like a move to
+/// another network.
+func wifiDetails(iface: String) -> WiFiSample? {
+    CoreWLANSource.shared.read(interface: iface)?.sample
 }
 
 func resolveIdentity() -> Identity {
@@ -272,12 +260,12 @@ func resolveIdentity() -> Identity {
     if let wif = wifiIf {
         let w = wifiDetails(iface: wif)
         // Read current connection metadata only; system_profiler can trigger Wi-Fi scans.
-        let ssid = w.ssid ?? ssidIpconfig(wif)
+        let ssid = w?.ssid ?? ssidIpconfig(wif)
         if let ssid { network = ssid }
         else { network = type == NetType.wifi ? PortName.wifi : PortName.vpn }
-        bssid = w.bssid
+        bssid = w?.bssid
         if type == NetType.wifi {
-            rssi = w.rssi; noise = w.noise; txRate = w.txRate; channel = w.channel
+            rssi = w?.rssi; noise = w?.noise; txRate = w?.txRateMbps; channel = w?.channel
         }
     } else if type == NetType.wifi {
         network = PortName.wifi
