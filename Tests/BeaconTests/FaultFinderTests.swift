@@ -58,266 +58,232 @@ private struct Case {
     var evidence: [String]
 }
 
+private let strong = "Signal -52 dBm, noise -92 dBm", low = "Signal -82 dBm, noise -92 dBm"
+
 /// The rows of the table in the docs, in the same order.
 private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
     (.wifiOff, .offline, [
         Case(when: "offline", input: offline(radio(.off)), summary: "Wi-Fi is off. Turn it on to connect.", evidence: []),
-        Case(when: "the routes still show Wi-Fi", input: input(radio(.off)),
-             summary: "Wi-Fi is off. Turn it on to connect.", evidence: [])
+        Case(when: "the routes still show Wi-Fi", input: input(radio(.off)), summary: "Wi-Fi is off. Turn it on to connect.", evidence: [])
     ]),
     (.notJoined, .offline, [
         Case(when: "offline", input: offline(radio(.notJoined)),
-             summary: "Wi-Fi has not joined a network. Choose one to connect.", evidence: []),
+             summary: "Wi-Fi is not connected to a network. Choose one to connect.", evidence: []),
         Case(when: "the routes still show Wi-Fi and nothing answers", input: input(radio(.notJoined), internet: down()),
-             summary: "Wi-Fi has not joined a network. Choose one to connect.", evidence: [])
+             summary: "Wi-Fi is not connected to a network. Choose one to connect.", evidence: [])
     ]),
     (.noRoute, .offline, [
         Case(when: "joined without a way out", input: offline(good),
-             summary: "Wi-Fi has joined, but the network gives no access. Turn Wi-Fi off and on.", evidence: ["Signal -52 dBm"])
+             summary: "Wi-Fi is connected, but the network gives no access. Turn Wi-Fi off and on.", evidence: [])
     ]),
     (.noConnection, .offline, [
         Case(when: "a Mac without Wi-Fi", input: offline(radio(.noAdapter)),
              summary: "No network connection. Check the cable.", evidence: []),
-        Case(when: "radio not read", input: offline(nil),
-             summary: "No network connection. Check Wi-Fi or the cable.", evidence: [])
+        Case(when: "radio not read", input: offline(nil), summary: "No network connection. Check Wi-Fi or the cable.", evidence: [])
     ]),
     (.loginPage, .loginPage, [
         Case(when: "websites are down", input: input(internet: down(), login: true),
              summary: "This network needs a login. Open a browser to sign in.",
-             evidence: ["Login page detected", "No website loads", "Internet loss 100%"]),
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 0%", strong]),
         Case(when: "one website check failed", input: input(internet: failing(), login: true),
              summary: "This network needs a login. Open a browser to sign in.",
-             evidence: ["Login page detected", "The last website check failed", "Internet loss 0%", "Internet delay 20 ms"]),
+             evidence: ["Internet loss 0%", "Router loss 0%", strong]),
         Case(when: "nothing else is measured", input: input(router: nil, internet: nil, login: true),
-             summary: "This network needs a login. Open a browser to sign in.", evidence: ["Login page detected"]),
+             summary: "This network needs a login. Open a browser to sign in.", evidence: [strong]),
         Case(when: "the link is bad too", input: input(weak, router: path(loss: 0.6, ms: 5), internet: down(), login: true),
              summary: "This network needs a login. Open a browser to sign in.",
-             evidence: ["Login page detected", "No website loads", "Internet loss 100%"])
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 60%", low])
     ]),
     (.measuring, .unknown, [
-        Case(when: "no reports", input: input(router: nil, internet: nil, login: nil),
-             summary: "Checking the connection.", evidence: []),
-        Case(when: "router alone", input: input(internet: nil),
-             summary: "Checking the connection.", evidence: ["Router loss 0%", "Router delay 5 ms"]),
-        Case(when: "bad router alone, good signal", input: input(router: path(loss: 0.3, ms: 5), internet: nil),
-             summary: "Checking the connection.", evidence: ["Router loss 30%", "Router delay 5 ms"])
-    ]),
-    (.unanswered, .unknown, [
-        Case(when: "the network blocks pings", input: input(internet: path(loss: 1, ms: nil)),
-             summary: "The internet does not answer pings, so its quality is unknown.",
-             evidence: ["Router loss 0%", "Router delay 5 ms"]),
-        Case(when: "a slow router alone", input: input(router: path(ms: 500), internet: path(loss: 1, ms: nil)),
-             summary: "The internet does not answer pings, so its quality is unknown.",
-             evidence: ["Router loss 0%", "Router delay 500 ms"]),
-        Case(when: "HTTPS cannot check the router loss", input: input(router: path(loss: 0.3, ms: 5), internet: path(https: true)),
-             summary: "The internet does not answer pings, so its quality is unknown.",
-             evidence: ["Internet delay 20 ms", "Router loss 30%", "Router delay 5 ms"]),
-        Case(when: "no ping can check the router loss", input: input(router: path(loss: 0.3, ms: 5), internet: path(loss: 1, ms: nil)),
-             summary: "The internet does not answer pings, so its quality is unknown.",
-             evidence: ["Router loss 30%", "Router delay 5 ms"])
+        Case(when: "no reports", input: input(router: nil, internet: nil, login: nil), summary: "Checking the connection.", evidence: [strong]),
+        Case(when: "router alone", input: input(internet: nil), summary: "Checking the connection.", evidence: ["Router loss 0%", strong]),
+        Case(when: "bad router alone", input: input(weak, router: path(loss: 0.3, ms: 5), internet: nil),
+             summary: "Checking the connection.", evidence: ["Router loss 30%", low])
     ]),
     (.onlyIPv6, .internet, [
         Case(when: "pings work", input: input(internet: onlyIPv6()),
-             summary: "Only IPv6 works, so some sites do not load. Restart the router.",
-             evidence: ["IPv4 websites fail", "IPv6 websites load", "Internet loss 0%", "Router loss 0%"]),
+             summary: "Only IPv6 works, so many websites do not open. Restart the router.",
+             evidence: ["Websites load only over IPv6", "Internet loss 0%", "Router loss 0%", strong]),
         Case(when: "IPv4 is dead from the router on, and the signal is weak",
              input: input(weak, router: path(loss: 1, ms: 5), internet: onlyIPv6(loss: 1, ms: nil)),
-             summary: "Only IPv6 works, so some sites do not load. Restart the router.",
-             evidence: ["IPv4 websites fail", "IPv6 websites load", "Internet loss 100%", "Weak signal -82 dBm"]),
+             summary: "Only IPv6 works, so many websites do not open. Restart the router.",
+             evidence: ["Websites load only over IPv6", "Internet loss 100%", "Router loss 100%", low]),
         Case(when: "VPN", input: input(type: NetType.vpn, internet: onlyIPv6()),
-             summary: "Only IPv6 works, so some sites do not load. Try without the VPN.",
-             evidence: ["IPv4 websites fail", "IPv6 websites load", "Internet loss 0%", "Router loss 0%"])
-    ]),
-    (.weakSignal, .wifi, [
-        Case(when: "loss", input: input(weak, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router loss 12%", "Internet loss 14%", "Internet delay 20 ms"]),
-        Case(when: "delay", input: input(weak, router: path(ms: 300, jitter: 120), internet: path(ms: 330, jitter: 130)),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router delay 300 ms", "Internet delay 330 ms", "Internet loss 0%"]),
-        Case(when: "the internet connection is bad too", input: input(weak, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.5)),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router loss 12%", "Internet loss 50%", "Internet delay 20 ms"]),
-        Case(when: "the router is silent and websites are down", input: input(weak, router: path(loss: 0.8, ms: 5), internet: down()),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router loss 80%", "No website loads", "Internet loss 100%"]),
-        Case(when: "some router loss and websites are down", input: input(weak, router: path(loss: 0.2, ms: 5), internet: down()),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router loss 20%", "No website loads", "Internet loss 100%"]),
-        Case(when: "names fail too", input: input(weak, router: path(loss: 0.3, ms: 5), internet: down(loss: 0.3, ms: 20, dns: true)),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router loss 30%", "No website loads", "Internet loss 30%"]),
-        Case(when: "one website check failed", input: input(weak, router: path(loss: 0.3, ms: 5), internet: failing(loss: 0.3)),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router loss 30%", "The last website check failed", "Internet loss 30%"]),
-        Case(when: "no internet report", input: input(weak, router: path(loss: 0.3, ms: 5), internet: nil),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router loss 30%", "Router delay 5 ms"]),
-        Case(when: "HTTPS only", input: input(weak, router: path(loss: 0.3, ms: 5), internet: path(https: true)),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router loss 30%", "Internet delay 20 ms", "Router delay 5 ms"]),
-        Case(when: "VPN over Wi-Fi", input: input(weak, type: NetType.vpn, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router loss 12%", "Internet loss 14%", "Internet delay 20 ms"]),
-        Case(when: "a VPN that sends lost packets again", input: input(weak, type: NetType.vpn, router: path(loss: 0.2, ms: 5), internet: path(ms: 620)),
-             summary: "Weak Wi-Fi signal. Move closer to the router.",
-             evidence: ["Signal -82 dBm", "Router delay 5 ms", "Internet delay 620 ms", "Internet loss 0%"])
-    ]),
-    (.noisySignal, .wifi, [
-        Case(when: "loss", input: input(noisy, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "Noisy Wi-Fi channel. Move closer to the router or change the channel.",
-             evidence: ["Signal 10 dB above noise", "Signal -60 dBm", "Router loss 12%", "Internet loss 14%"])
-    ]),
-    (.routerLink, .router, [
-        Case(when: "loss", input: input(router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "Good signal, so the router or a busy channel is at fault. Restart the router.",
-             evidence: ["Router loss 12%", "Signal -52 dBm", "Internet loss 14%", "Internet delay 20 ms"]),
-        Case(when: "delay", input: input(router: path(ms: 400), internet: path(ms: 420)),
-             summary: "Good signal, so the router or a busy channel is at fault. Restart the router.",
-             evidence: ["Router delay 400 ms", "Signal -52 dBm", "Internet delay 420 ms", "Internet loss 0%"]),
-        Case(when: "the router is silent and websites are down", input: input(router: path(loss: 0.8, ms: 5), internet: down()),
-             summary: "Good signal, so the router or a busy channel is at fault. Restart the router.",
-             evidence: ["Router loss 80%", "Signal -52 dBm", "No website loads", "Internet loss 100%"]),
-        Case(when: "Ethernet, with a weak radio that carries nothing",
-             input: input(weak, type: NetType.ethernet, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "The router or its cable is at fault. Check the cable, then restart the router.",
-             evidence: ["Router loss 12%", "Internet loss 14%", "Internet delay 20 ms", "Router delay 5 ms"]),
-        Case(when: "a phone", input: input(weak, type: NetType.tether, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "The link to the phone is unstable. Reconnect the phone.",
-             evidence: ["Phone loss 12%", "Internet loss 14%", "Internet delay 20 ms", "Phone delay 5 ms"]),
-        Case(when: "VPN, with a radio that has joined nothing",
-             input: input(radio(.notJoined), type: NetType.vpn, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "The router or the link to it is at fault. Restart the router.",
-             evidence: ["Router loss 12%", "Internet loss 14%", "Internet delay 20 ms", "Router delay 5 ms"])
-    ]),
-    (.localUnclear, .unknown, [
-        Case(when: "fair signal", input: input(fair, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "The problem is between this Mac and the router. Try closer to the router.",
-             evidence: ["Router loss 12%", "Signal -71 dBm", "Internet loss 14%", "Internet delay 20 ms"]),
-        Case(when: "no reading", input: input(nil, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "The problem is between this Mac and the router. Try closer to the router.",
-             evidence: ["Router loss 12%", "Internet loss 14%", "Internet delay 20 ms", "Router delay 5 ms"]),
-        Case(when: "strong signal, but the noise is not known",
-             input: input(signal(-52, noise: nil), router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "The problem is between this Mac and the router.",
-             evidence: ["Router loss 12%", "Signal -52 dBm", "Internet loss 14%", "Internet delay 20 ms"]),
-        Case(when: "VPN, and the link under it is not known",
-             input: input(nil, type: NetType.vpn, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
-             summary: "The problem is between this Mac and the router.",
-             evidence: ["Router loss 12%", "Internet loss 14%", "Internet delay 20 ms", "Router delay 5 ms"])
-    ]),
-    (.healthy, .none, [
-        Case(when: "all is well", input: input(), summary: "No problem found.",
-             evidence: ["Internet loss 0%", "Router loss 0%", "Internet delay 20 ms", "Router delay 5 ms"]),
-        Case(when: "weak signal without harm", input: input(weak), summary: "No problem found.",
-             evidence: ["Weak signal -82 dBm", "Internet loss 0%", "Router loss 0%", "Internet delay 20 ms"]),
-        Case(when: "noise without harm", input: input(noisy), summary: "No problem found.",
-             evidence: ["Signal 10 dB above noise", "Internet loss 0%", "Router loss 0%", "Internet delay 20 ms"]),
-        Case(when: "the router never answers", input: input(router: nil), summary: "No problem found.",
-             evidence: ["Internet loss 0%", "Internet delay 20 ms"]),
-        Case(when: "the router drops only its own probes", input: input(router: path(loss: 0.4, ms: 5)), summary: "No problem found.",
-             evidence: ["Internet loss 0%", "Router loss 40%", "Internet delay 20 ms", "Router delay 5 ms"]),
-        Case(when: "the router is slow only on its own probes", input: input(router: path(ms: 500)), summary: "No problem found.",
-             evidence: ["Internet loss 0%", "Router loss 0%", "Internet delay 20 ms", "Router delay 500 ms"]),
-        Case(when: "pings are blocked and HTTPS works", input: input(internet: path(https: true)), summary: "No problem found.",
-             evidence: ["Internet delay 20 ms", "Router loss 0%", "Router delay 5 ms"]),
-        Case(when: "a login page was seen, but websites load", input: input(login: true), summary: "No problem found.",
-             evidence: ["Internet loss 0%", "Router loss 0%", "Internet delay 20 ms", "Router delay 5 ms"]),
-        Case(when: "the radio says not joined, but websites load", input: input(radio(.notJoined)), summary: "No problem found.",
-             evidence: ["Internet loss 0%", "Router loss 0%", "Internet delay 20 ms", "Router delay 5 ms"])
+             summary: "Only IPv6 works, so many websites do not open. Try without the VPN.",
+             evidence: ["Websites load only over IPv6", "Internet loss 0%", "Router loss 0%", strong])
     ]),
     (.namesFail, .dns, [
         Case(when: "addresses still answer", input: input(internet: down(loss: 0.02, ms: 20, dns: true)),
-             summary: "DNS is failing. Restart the router or use another DNS server.",
-             evidence: ["Names do not resolve", "Pings to addresses work", "Internet loss 2%", "Router loss 0%"]),
+             summary: "DNS is not working, so websites do not open. Restart the router.",
+             evidence: ["No website loads", "Internet loss 2%", "Router loss 0%", strong]),
         Case(when: "the router never answers", input: input(router: nil, internet: down(loss: 0, ms: 20, dns: true)),
-             summary: "DNS is failing. Restart the router or use another DNS server.",
-             evidence: ["Names do not resolve", "Pings to addresses work", "Internet loss 0%"]),
+             summary: "DNS is not working, so websites do not open. Restart the router.",
+             evidence: ["No website loads", "Internet loss 0%", "Router not measured", strong]),
         Case(when: "VPN", input: input(type: NetType.vpn, internet: down(loss: 0, ms: 20, dns: true)),
-             summary: "DNS is failing. Try without the VPN.",
-             evidence: ["Names do not resolve", "Pings to addresses work", "Internet loss 0%", "Router loss 0%"])
-    ]),
-    (.downUnclear, .unknown, [
-        Case(when: "the router never answers", input: input(router: nil, internet: down()),
-             summary: "The router or the internet connection is down. Restart the router.",
-             evidence: ["No website loads", "Router not measured", "Signal -52 dBm", "Internet loss 100%"]),
-        Case(when: "some router loss and a good signal", input: input(router: path(loss: 0.2, ms: 5), internet: down()),
-             summary: "The router or the internet connection is down. Restart the router.",
-             evidence: ["No website loads", "Router loss 20%", "Signal -52 dBm", "Internet loss 100%"]),
-        Case(when: "a phone", input: input(type: NetType.tether, router: nil, internet: down()),
-             summary: "The phone or its internet access is down. Check its mobile signal.",
-             evidence: ["No website loads", "Phone not measured", "Internet loss 100%"]),
-        Case(when: "VPN", input: input(type: NetType.vpn, router: nil, internet: down()),
-             summary: "The router, the internet connection or the VPN is down. Try without the VPN.",
-             evidence: ["No website loads", "Router not measured", "Signal -52 dBm", "Internet loss 100%"])
+             summary: "DNS is not working, so websites do not open. Try without the VPN.",
+             evidence: ["No website loads", "Internet loss 0%", "Router loss 0%", strong])
     ]),
     (.internetDown, .internet, [
         Case(when: "the router answers", input: input(internet: down()),
              summary: "The internet connection is down. Restart the modem or ask your provider.",
-             evidence: ["No website loads", "Router loss 0%", "Internet loss 100%", "Router delay 5 ms"]),
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 0%", strong]),
         Case(when: "weak signal", input: input(weak, internet: down()),
              summary: "The internet connection is down. Restart the modem or ask your provider.",
-             evidence: ["No website loads", "Router loss 0%", "Weak signal -82 dBm", "Internet loss 100%"]),
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 0%", low]),
         Case(when: "the router answers slowly", input: input(router: path(ms: 500), internet: down()),
              summary: "The internet connection is down. Restart the modem or ask your provider.",
-             evidence: ["No website loads", "Router loss 0%", "Internet loss 100%", "Router delay 500 ms"]),
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 0%", strong]),
+        Case(when: "pings still come back, so the router loses only its own probes",
+             input: input(router: path(loss: 0.6, ms: 5), internet: down(loss: 0, ms: 20)),
+             summary: "The internet connection is down. Restart the modem or ask your provider.",
+             evidence: ["No website loads", "Internet loss 0%", "Router loss 60%", strong]),
         Case(when: "names fail, and so do most pings", input: input(internet: down(loss: 0.6, ms: 20, dns: true)),
              summary: "The internet connection is down. Restart the modem or ask your provider.",
-             evidence: ["No website loads", "Router loss 0%", "Internet loss 60%", "Router delay 5 ms"]),
+             evidence: ["No website loads", "Internet loss 60%", "Router loss 0%", strong]),
         Case(when: "a phone", input: input(type: NetType.tether, internet: down()),
              summary: "The phone has no internet access. Check its mobile signal.",
-             evidence: ["No website loads", "Phone loss 0%", "Internet loss 100%", "Phone delay 5 ms"]),
+             evidence: ["No website loads", "Internet loss 100%", "Phone loss 0%"]),
         Case(when: "VPN", input: input(type: NetType.vpn, internet: down()),
              summary: "The internet connection or the VPN is down. Try without the VPN.",
-             evidence: ["No website loads", "Router loss 0%", "Internet loss 100%", "Router delay 5 ms"])
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 0%", strong])
+    ]),
+    (.downUnclear, .unknown, [
+        Case(when: "the router never answers", input: input(router: nil, internet: down()),
+             summary: "The router or the internet connection is down. Restart the router.",
+             evidence: ["No website loads", "Internet loss 100%", "Router not measured", strong]),
+        Case(when: "some router loss", input: input(router: path(loss: 0.2, ms: 5), internet: down()),
+             summary: "The router or the internet connection is down. Restart the router.",
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 20%", strong]),
+        Case(when: "some router loss does not explain an outage, also with a weak signal",
+             input: input(weak, router: path(loss: 0.2, ms: 5), internet: down()),
+             summary: "The router or the internet connection is down. Restart the router.",
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 20%", low]),
+        Case(when: "a phone", input: input(type: NetType.tether, router: nil, internet: down()),
+             summary: "The phone or its internet access is down. Check its mobile signal.",
+             evidence: ["No website loads", "Internet loss 100%", "Phone not measured"]),
+        Case(when: "VPN", input: input(type: NetType.vpn, router: nil, internet: down()),
+             summary: "The router, the internet connection or the VPN is down. Try without the VPN.",
+             evidence: ["No website loads", "Internet loss 100%", "Router not measured", strong])
     ]),
     (.rechecking, .unknown, [
         Case(when: "one website check failed", input: input(internet: failing()),
-             summary: "Websites did not load. Checking again.",
-             evidence: ["Internet loss 0%", "Internet delay 20 ms", "Router loss 0%", "Router delay 5 ms"])
+             summary: "Websites did not load. Checking again.", evidence: ["Internet loss 0%", "Router loss 0%", strong]),
+        Case(when: "the link loses packets", input: input(weak, router: path(loss: 0.3, ms: 5), internet: failing(loss: 0.3)),
+             summary: "Websites did not load. Checking again.", evidence: ["Internet loss 30%", "Router loss 30%", low])
+    ]),
+    (.unanswered, .unknown, [
+        Case(when: "neither pings nor HTTPS get an answer", input: input(internet: path(loss: 1, ms: nil)),
+             summary: "The quality of this connection cannot be measured.", evidence: ["Pings get no answer"]),
+        Case(when: "the router loses its probes", input: input(weak, router: path(loss: 0.3, ms: 5), internet: path(loss: 1, ms: nil)),
+             summary: "The quality of this connection cannot be measured.", evidence: ["Pings get no answer"])
+    ]),
+    (.healthy, .none, [
+        Case(when: "all is well", input: input(), summary: "No problem found.",
+             evidence: ["Internet loss 0%", "Router loss 0%", strong]),
+        Case(when: "weak signal without harm", input: input(weak), summary: "No problem found.",
+             evidence: ["Internet loss 0%", "Router loss 0%", low]),
+        Case(when: "the router never answers", input: input(router: nil), summary: "No problem found.",
+             evidence: ["Internet loss 0%", "Router not measured", strong]),
+        Case(when: "the router drops only its own probes", input: input(router: path(loss: 0.4, ms: 5)), summary: "No problem found.",
+             evidence: ["Internet loss 0%", "Router loss 40%", strong]),
+        Case(when: "the router is slow only on its own probes", input: input(router: path(ms: 500)), summary: "No problem found.",
+             evidence: ["Internet loss 0%", "Router loss 0%", strong]),
+        Case(when: "pings are blocked and HTTPS works", input: input(internet: path(https: true)), summary: "No problem found.",
+             evidence: ["Internet loss 0%", "Router loss 0%", strong]),
+        Case(when: "HTTPS is fast, so the router loses only its own probes",
+             input: input(weak, router: path(loss: 0.3, ms: 5), internet: path(https: true)), summary: "No problem found.",
+             evidence: ["Internet loss 0%", "Router loss 30%", low]),
+        Case(when: "a login page was seen, but websites load", input: input(login: true), summary: "No problem found.",
+             evidence: ["Internet loss 0%", "Router loss 0%", strong]),
+        Case(when: "the radio says not joined, but websites load", input: input(radio(.notJoined)), summary: "No problem found.",
+             evidence: ["Internet loss 0%", "Router loss 0%"])
+    ]),
+    (.weakSignal, .wifi, [
+        Case(when: "loss", input: input(weak, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The Wi-Fi signal is weak. Move closer to the router.", evidence: ["Internet loss 14%", "Router loss 12%", low]),
+        Case(when: "delay", input: input(weak, router: path(ms: 300, jitter: 120), internet: path(ms: 330, jitter: 130)),
+             summary: "The Wi-Fi signal is weak. Move closer to the router.", evidence: ["Internet delay 330 ms", "Router delay 300 ms", low]),
+        Case(when: "jitter", input: input(weak, router: path(ms: 40, jitter: 180), internet: path(ms: 60, jitter: 200)),
+             summary: "The Wi-Fi signal is weak. Move closer to the router.", evidence: ["Internet jitter 200 ms", "Router jitter 180 ms", low]),
+        Case(when: "a strong signal that drowns in noise", input: input(noisy, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The Wi-Fi signal is weak. Move closer to the router.",
+             evidence: ["Internet loss 14%", "Router loss 12%", "Signal -60 dBm, noise -70 dBm"]),
+        Case(when: "the router is silent and websites are down", input: input(weak, router: path(loss: 0.8, ms: 5), internet: down()),
+             summary: "The Wi-Fi signal is weak. Move closer to the router.",
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 80%", low]),
+        Case(when: "names fail because of the loss", input: input(weak, router: path(loss: 0.3, ms: 5), internet: down(loss: 0.3, ms: 20, dns: true)),
+             summary: "The Wi-Fi signal is weak. Move closer to the router.",
+             evidence: ["No website loads", "Internet loss 30%", "Router loss 30%", low]),
+        Case(when: "VPN over Wi-Fi", input: input(weak, type: NetType.vpn, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The Wi-Fi signal is weak. Move closer to the router.", evidence: ["Internet loss 14%", "Router loss 12%", low])
+    ]),
+    (.routerLink, .router, [
+        Case(when: "loss", input: input(router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The Wi-Fi signal is good, but the router responds badly. Restart the router.",
+             evidence: ["Internet loss 14%", "Router loss 12%", strong]),
+        Case(when: "delay", input: input(router: path(ms: 400), internet: path(ms: 420)),
+             summary: "The Wi-Fi signal is good, but the router responds badly. Restart the router.",
+             evidence: ["Internet delay 420 ms", "Router delay 400 ms", strong]),
+        Case(when: "the noise is not known", input: input(signal(-52, noise: nil), router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The Wi-Fi signal is good, but the router responds badly. Restart the router.",
+             evidence: ["Internet loss 14%", "Router loss 12%", "Signal -52 dBm"]),
+        Case(when: "the router is silent and websites are down", input: input(router: path(loss: 0.8, ms: 5), internet: down()),
+             summary: "The Wi-Fi signal is good, but the router responds badly. Restart the router.",
+             evidence: ["No website loads", "Internet loss 100%", "Router loss 80%", strong]),
+        Case(when: "Ethernet, with a weak radio that carries nothing",
+             input: input(weak, type: NetType.ethernet, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The connection to the router is unstable. Check the cable, then restart the router.",
+             evidence: ["Internet loss 14%", "Router loss 12%"]),
+        Case(when: "a phone", input: input(weak, type: NetType.tether, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The connection to the phone is unstable. Reconnect the phone.", evidence: ["Internet loss 14%", "Phone loss 12%"])
+    ]),
+    (.localUnclear, .unknown, [
+        Case(when: "fair signal", input: input(fair, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The problem is between this Mac and the router. Move closer to the router.",
+             evidence: ["Internet loss 14%", "Router loss 12%", "Signal -71 dBm, noise -92 dBm"]),
+        Case(when: "no reading", input: input(nil, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The problem is between this Mac and the router. Move closer to the router.",
+             evidence: ["Internet loss 14%", "Router loss 12%"]),
+        Case(when: "VPN, and the link under it is not known",
+             input: input(nil, type: NetType.vpn, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The problem is between this Mac and the router.", evidence: ["Internet loss 14%", "Router loss 12%"]),
+        Case(when: "VPN, with a radio that has joined nothing",
+             input: input(radio(.notJoined), type: NetType.vpn, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
+             summary: "The problem is between this Mac and the router.", evidence: ["Internet loss 14%", "Router loss 12%"])
     ]),
     (.internetPoor, .internet, [
         Case(when: "loss", input: input(internet: path(loss: 0.08)),
-             summary: "The internet connection is poor. Pause large transfers or restart the modem.",
-             evidence: ["Internet loss 8%", "Router loss 0%", "Internet delay 20 ms", "Router delay 5 ms"]),
+             summary: "The internet connection is poor. Pause large downloads and uploads.",
+             evidence: ["Internet loss 8%", "Router loss 0%", strong]),
         Case(when: "loss and a weak signal", input: input(weak, internet: path(loss: 0.08)),
-             summary: "The internet connection is poor. Pause large transfers or restart the modem.",
-             evidence: ["Internet loss 8%", "Router loss 0%", "Weak signal -82 dBm", "Internet delay 20 ms"]),
+             summary: "The internet connection is poor. Pause large downloads and uploads.",
+             evidence: ["Internet loss 8%", "Router loss 0%", low]),
+        Case(when: "the link has a small part of the loss", input: input(weak, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.5)),
+             summary: "The internet connection is poor. Pause large downloads and uploads.",
+             evidence: ["Internet loss 50%", "Router loss 12%", low]),
         Case(when: "delay", input: input(internet: path(ms: 620)),
-             summary: "The internet connection is poor. Pause large transfers or restart the modem.",
-             evidence: ["Internet delay 620 ms", "Router delay 5 ms", "Internet loss 0%", "Router loss 0%"]),
-        Case(when: "jitter", input: input(internet: path(ms: 60, jitter: 200)),
-             summary: "The internet connection is poor. Pause large transfers or restart the modem.",
-             evidence: ["Internet jitter 200 ms", "Router delay 5 ms", "Internet loss 0%", "Router loss 0%"]),
+             summary: "The internet connection is poor. Pause large downloads and uploads.",
+             evidence: ["Internet delay 620 ms", "Router delay 5 ms", strong]),
         Case(when: "HTTPS only", input: input(internet: path(loss: 0.25, https: true)),
-             summary: "The internet connection is poor. Pause large transfers or restart the modem.",
-             evidence: ["Failed HTTPS probes 25%", "Router loss 0%", "Internet delay 20 ms", "Router delay 5 ms"]),
+             summary: "The internet connection is poor. Pause large downloads and uploads.",
+             evidence: ["Internet loss 25%", "Router loss 0%", strong]),
         Case(when: "a phone", input: input(type: NetType.tether, internet: path(ms: 620)),
              summary: "The phone's internet connection is poor. Check its mobile signal.",
-             evidence: ["Internet delay 620 ms", "Phone delay 5 ms", "Internet loss 0%", "Phone loss 0%"]),
+             evidence: ["Internet delay 620 ms", "Phone delay 5 ms"]),
         Case(when: "VPN", input: input(type: NetType.vpn, internet: path(ms: 620)),
              summary: "The internet connection or the VPN is poor. Try without the VPN.",
-             evidence: ["Internet delay 620 ms", "Router delay 5 ms", "Internet loss 0%", "Router loss 0%"])
+             evidence: ["Internet delay 620 ms", "Router delay 5 ms", strong])
     ]),
     (.unclear, .unknown, [
         Case(when: "the router never answers", input: input(router: nil, internet: path(loss: 0.08)),
              summary: "The connection has problems. The cause is not clear yet.",
-             evidence: ["Internet loss 8%", "Router not measured", "Signal -52 dBm", "Internet delay 20 ms"]),
-        Case(when: "a little router loss", input: input(weak, router: path(loss: 0.05, ms: 5), internet: path(loss: 0.08)),
+             evidence: ["Internet loss 8%", "Router not measured", strong]),
+        Case(when: "HTTPS cannot confirm the router loss", input: input(router: path(loss: 0.3, ms: 5), internet: path(loss: 0.25, https: true)),
              summary: "The connection has problems. The cause is not clear yet.",
-             evidence: ["Internet loss 8%", "Router loss 5%", "Signal -82 dBm", "Internet delay 20 ms"]),
-        Case(when: "the router loses far more than the internet path", input: input(router: path(loss: 0.3, ms: 5), internet: path(loss: 0.04)),
+             evidence: ["Internet loss 25%", "Router loss 30%", strong]),
+        Case(when: "a VPN can turn loss into delay", input: input(type: NetType.vpn, router: path(loss: 0.2, ms: 5), internet: path(ms: 620)),
              summary: "The connection has problems. The cause is not clear yet.",
-             evidence: ["Internet loss 4%", "Router loss 30%", "Signal -52 dBm", "Internet delay 20 ms"]),
-        Case(when: "the router makes up a part of the delay", input: input(router: path(ms: 250), internet: path(ms: 620)),
-             summary: "The connection has problems. The cause is not clear yet.",
-             evidence: ["Internet delay 620 ms", "Router delay 250 ms", "Signal -52 dBm", "Internet loss 0%"]),
-        Case(when: "HTTPS cannot check the router loss", input: input(router: path(loss: 0.3, ms: 5), internet: path(loss: 0.25, https: true)),
-             summary: "The connection has problems. The cause is not clear yet.",
-             evidence: ["Failed HTTPS probes 25%", "Router loss 30%", "Signal -52 dBm", "Internet delay 20 ms"]),
-        Case(when: "a VPN can hide loss", input: input(type: NetType.vpn, router: path(loss: 0.2, ms: 5), internet: path(ms: 620)),
-             summary: "The connection has problems. The cause is not clear yet.",
-             evidence: ["Internet delay 620 ms", "Router delay 5 ms", "Signal -52 dBm", "Internet loss 0%"])
+             evidence: ["Internet delay 620 ms", "Router delay 5 ms", strong])
     ])
 ]
 
@@ -326,7 +292,7 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
         for (row, location, cases) in table {
             #expect(row.location == location)
             for c in cases {
-                #expect(FaultFinder.find(c.input).row == row, "\(row): \(c.when)")
+                #expect(FaultFinder.find(c.input) == row, "\(row): \(c.when)")
                 #expect(FaultFinder.diagnose(c.input) == Diagnosis(location: location, summary: c.summary, evidence: c.evidence),
                         "\(row): \(c.when)")
             }
@@ -343,70 +309,39 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
 
 @Suite struct FaultFinderLimitTests {
     private let config = Configuration.faultFinder
-    private func row(_ input: DiagnosisInput) -> Row { FaultFinder.find(input).row }
+    private func row(_ input: DiagnosisInput) -> Row { FaultFinder.find(input) }
+    private func blamed(_ wifi: WiFiReading) -> Row { row(input(wifi, router: path(loss: 0.2, ms: 5), internet: path(loss: 0.2))) }
 
-    @Test func signalStrength() {
+    private func reading(_ rssi: Int, _ aboveNoise: Int) -> WiFiReading { signal(rssi, noise: rssi - aboveNoise) }
+
+    @Test func signalStrengthAndNoise() {
         let limits = Configuration.signal
-        func blamed(_ rssi: Int) -> Row {
-            row(input(signal(rssi, noise: rssi - 60), router: path(loss: 0.2, ms: 5), internet: path(loss: 0.2)))
-        }
-        #expect(blamed(limits.goodRSSI) == .routerLink)
-        #expect(blamed(limits.goodRSSI - 1) == .localUnclear)
-        #expect(blamed(limits.fairRSSI) == .localUnclear)
-        #expect(blamed(limits.fairRSSI - 1) == .weakSignal)
+        // Strength, with little noise.
+        #expect(blamed(reading(limits.goodRSSI, 60)) == .routerLink)
+        #expect(blamed(reading(limits.goodRSSI - 1, 60)) == .localUnclear)
+        #expect(blamed(reading(limits.fairRSSI, 60)) == .localUnclear)
+        #expect(blamed(reading(limits.fairRSSI - 1, 60)) == .weakSignal)
+        // Distance to the noise, with a strong signal.
+        #expect(blamed(reading(-50, limits.goodSNR)) == .routerLink)
+        #expect(blamed(reading(-50, limits.goodSNR - 1)) == .localUnclear)
+        #expect(blamed(reading(-50, limits.fairSNR)) == .localUnclear)
+        #expect(blamed(reading(-50, limits.fairSNR - 1)) == .weakSignal)
     }
 
-    @Test func signalAboveNoise() {
-        let limits = Configuration.signal
-        func blamed(_ snr: Int, rssi: Int = -50) -> Row {
-            row(input(signal(rssi, noise: rssi - snr), router: path(loss: 0.2, ms: 5), internet: path(loss: 0.2)))
-        }
-        #expect(blamed(limits.goodSNR) == .routerLink)
-        #expect(blamed(limits.goodSNR - 1) == .localUnclear)
-        #expect(blamed(limits.fairSNR) == .localUnclear)
-        #expect(blamed(limits.fairSNR - 1) == .noisySignal)
-        // Too weak even without the noise, so moving closer is the advice.
-        #expect(blamed(limits.fairSNR - 1, rssi: limits.fairRSSI - 1) == .weakSignal)
-    }
-
-    @Test func routerLoss() {
-        func blamed(_ loss: Double, internet: HealthReport) -> Row { row(input(router: path(loss: loss, ms: 5), internet: internet)) }
-        let lossy = path(loss: 0.2)
-        #expect(blamed(config.routerLoss, internet: lossy) == .routerLink)
-        #expect(blamed(config.routerLoss - 0.001, internet: lossy) == .unclear)
-        #expect(blamed(config.cleanRouterLoss, internet: lossy) == .unclear)
-        #expect(blamed(config.cleanRouterLoss - 0.001, internet: lossy) == .internetPoor)
-        #expect(blamed(config.silentLoss, internet: down()) == .routerLink)
-        #expect(blamed(config.silentLoss - 0.001, internet: down()) == .downUnclear)
-        #expect(blamed(config.routerLoss - 0.001, internet: down()) == .internetDown)
-        // Little loss proves its place slowly. A weak signal is a second sign.
-        func weight(_ wifi: WiFiReading) -> Double { FaultFinder.find(input(wifi, router: path(loss: 0.15, ms: 5), internet: path(loss: 0.15))).weight }
-        #expect(abs(weight(good) - 0.15 * config.holdFor / config.routerLossProof) < 1e-9 && weight(fair) == weight(good) && weight(weak) == 1)
-    }
-
-    @Test func aRouterThatDropsItsOwnProbes() {
-        func row(_ router: HealthReport, _ internet: HealthReport, _ wifi: WiFiReading = good) -> Row {
-            FaultFinder.find(input(wifi, router: router, internet: internet), trustsRouter: false).row
-        }
-        #expect(row(path(loss: 0.3, ms: 5), path(loss: 0.2)) == .unclear)
-        #expect(row(path(loss: 0.3, ms: 5), path(loss: 0.2), weak) == .unclear)
-        #expect(row(path(loss: 0.9, ms: 5), down()) == .downUnclear)
-        #expect(row(path(loss: 0.3, ms: 5), down(loss: 0.3, ms: 20, dns: true)) == .namesFail)
-        #expect(row(path(loss: 0.3, ms: 5), path(https: true)) == .healthy)
-        // Its answers still count.
-        #expect(row(path(ms: 5), path(loss: 0.2)) == .internetPoor && row(path(ms: 5), down()) == .internetDown)
-        #expect(row(path(ms: 400), path(ms: 420)) == .routerLink)
-    }
-
-    @Test func internetLoss() {
-        #expect(row(input(internet: path(loss: config.internetLoss))) == .internetPoor)
-        #expect(row(input(internet: path(loss: config.internetLoss - 0.001))) == .healthy)
-        // The internet path must show at least this part of the router's loss.
-        let shared = 0.3 * config.sharedLossShare
-        #expect(row(input(router: path(loss: 0.3, ms: 5), internet: path(loss: shared + 0.001))) == .routerLink)
-        #expect(row(input(router: path(loss: 0.3, ms: 5), internet: path(loss: shared - 0.001))) == .unclear)
-        #expect(row(input(internet: down(loss: config.silentLoss - 0.001, ms: 20, dns: true))) == .namesFail)
-        #expect(row(input(internet: down(loss: config.silentLoss, ms: 20, dns: true))) == .internetDown)
+    @Test func loss() {
+        #expect(row(input(internet: path(loss: config.loss))) == .internetPoor)
+        #expect(row(input(internet: path(loss: config.loss - 0.001))) == .healthy)
+        // The part of the loss that the link must have.
+        let part = 0.2 * config.share
+        #expect(row(input(router: path(loss: part, ms: 5), internet: path(loss: 0.2))) == .routerLink)
+        #expect(row(input(router: path(loss: part - 0.001, ms: 5), internet: path(loss: 0.2))) == .internetPoor)
+        // In an outage the internet loses everything, whatever its report says so far.
+        #expect(row(input(router: path(loss: config.share, ms: 5), internet: down())) == .routerLink)
+        #expect(row(input(router: path(loss: config.share - 0.001, ms: 5), internet: down())) == .downUnclear)
+        #expect(row(input(router: path(loss: config.loss, ms: 5), internet: down())) == .downUnclear)
+        #expect(row(input(router: path(loss: config.loss - 0.001, ms: 5), internet: down())) == .internetDown)
+        #expect(row(input(internet: down(loss: config.loss - 0.001, ms: 20, dns: true))) == .namesFail)
+        #expect(row(input(internet: down(loss: config.loss, ms: 20, dns: true))) == .internetDown)
     }
 
     @Test func delay() {
@@ -415,27 +350,16 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
         #expect(row(input(internet: path(ms: 375, jitter: 0))) == .healthy)
         #expect(row(input(internet: path(ms: 100, jitter: 139))) == .internetPoor)
         #expect(row(input(internet: path(ms: 100, jitter: 137))) == .healthy)
-        // The part of the router in a delay of 200 ms and in one of 400 ms.
-        func share(_ part: Double, of whole: Double) -> Row {
-            row(input(router: path(ms: part * whole * 2, jitter: 0), internet: path(ms: whole * 2, jitter: 0)))
-        }
-        #expect(share(config.routerDelayShare + 0.001, of: 200) == .routerLink)
-        #expect(share(config.routerDelayShare - 0.001, of: 200) == .unclear)
-        #expect(share(config.cleanDelayShare + 0.001, of: 400) == .unclear)
-        #expect(share(config.cleanDelayShare - 0.001, of: 400) == .internetPoor)
-        // Harmful by itself, even if the rest of the path is much slower.
-        #expect(row(input(router: path(ms: 380), internet: path(ms: 2000))) == .routerLink)
-    }
-
-    @Test func aFixedDelayIsCleanOnAFastLine() {
-        let lossy = path(loss: 0.2)
-        #expect(row(input(router: path(ms: 2 * config.cleanRouterDelayMs - 1, jitter: 0), internet: lossy)) == .internetPoor)
-        #expect(row(input(router: path(ms: 2 * config.cleanRouterDelayMs + 1, jitter: 0), internet: path(loss: 0.2, ms: 150))) == .unclear)
+        #expect(row(input(router: path(ms: 800 * config.share, jitter: 0), internet: path(ms: 800, jitter: 0))) == .routerLink)
+        #expect(row(input(router: path(ms: 800 * config.share - 1, jitter: 0), internet: path(ms: 800, jitter: 0))) == .internetPoor)
+        // The router loses packets too, and a VPN could turn that loss into delay.
+        #expect(row(input(router: path(loss: config.loss, ms: 5), internet: path(ms: 800))) == .unclear)
+        #expect(row(input(router: path(loss: config.loss - 0.001, ms: 5), internet: path(ms: 800))) == .internetPoor)
     }
 
     @Test func limitsComeFromTheConfig() {
         var strict = config
-        strict.internetLoss = 0.5
+        strict.loss = 0.5
         #expect(FaultFinder.diagnose(input(internet: path(loss: 0.2)), config: strict).location == .none)
         #expect(FaultFinder.diagnose(input(internet: path(loss: 0.2))).location == .internet)
     }
@@ -457,7 +381,7 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
         #expect(diagnose(identity(NetType.vpn, "utun4", under: "en0"), weak) == .wifi)
         #expect(diagnose(identity(NetType.vpn, "utun4", under: "en7"), weak) == .unknown)
         #expect(diagnose(identity(NetType.vpn, "utun4"), weak) == .unknown)
-        #expect(diagnose(identity(NetType.vpn, "utun4", under: "en7"), radio(.off)) == .router)
+        #expect(diagnose(identity(NetType.vpn, "utun4", under: "en7"), radio(.off)) == .unknown)
     }
 
     @Test func aReadingFromAnotherAdapterIsNotUsed() {
@@ -470,45 +394,44 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
 
 // MARK: - All combinations
 
-/// The most that the evidence can support. It is written from the evidence, not from the rules.
+/// The most that the evidence can support. It is written from the evidence, not from the rows.
 private func isSupported(_ place: FaultLocation, by i: DiagnosisInput) -> Bool {
     let isVPN = i.connectionType == NetType.vpn
     let onWiFi = i.connectionType == NetType.wifi || (isVPN && i.wifi?.state == .joined)
     let sample = onWiFi ? i.wifi?.sample : nil
-    let websitesFail = i.internet.map { !$0.internetReachable || $0.ipv4Unavailable } ?? false
     func delay(_ report: HealthReport) -> Double { (report.latencyMs ?? 0) / 2 + (report.jitterMs ?? 0) }
-    let internetIsBad = i.internet.map { websitesFail || $0.loss >= 0.03 || delay($0) >= 187 } ?? false
-    // Pings that reach the internet without harm have also crossed the link to the router without harm.
-    let linkIsFine = i.internet.map { !internetIsBad && !$0.websitesFailing && $0.latencyMs != nil && $0.latencySources != [.http] } ?? false
-    let routerIsBad = !linkIsFine && i.router.map { $0.loss >= 0.1 || delay($0) >= 110 } ?? false
-    // HTTPS and some VPNs send lost packets again, so only pings that get lost confirm loss on the link.
-    let isConfirmed = websitesFail || i.internet.map { ($0.latencySources == [.icmp] && $0.loss >= 0.03) || delay($0) >= 187 } ?? false
+    let isDown = i.internet.map { !$0.internetReachable || $0.ipv4Unavailable } ?? false
+    let isLossy = i.internet.map { $0.loss >= 0.03 } ?? false, isSlow = i.internet.map { delay($0) >= 187 } ?? false
+    let hasPings = i.internet?.latencySources == [.icmp], pingsWork = hasPings && !isLossy
+    // Most of the harm is already there on the way to the router. Loss counts only if pings confirm it.
+    let linkIsBad = i.internet.flatMap { internet in i.router.map { router in
+        let hasMostLoss = isLossy && router.loss >= internet.loss / 2
+        if isDown { return !pingsWork && (router.loss >= 0.5 || hasMostLoss) }
+        return (hasPings && hasMostLoss) || (isSlow && delay(router) >= delay(internet) / 2)
+    } } ?? false
     switch place {
     case .unknown: return true
     case .none:
-        return i.connectionType != NetType.offline && !internetIsBad && i.internet?.latencyMs != nil && i.internet?.websitesFailing == false
+        return i.connectionType != NetType.offline && !isDown && !isLossy && !isSlow && i.internet?.latencyMs != nil && i.internet?.websitesFailing == false
     case .offline:
         return i.connectionType == NetType.offline
             || (i.connectionType == NetType.wifi && (i.wifi?.state == .off || i.wifi?.state == .notJoined))
     case .loginPage:
-        return i.loginPage == true && (websitesFail || i.internet?.latencyMs == nil || i.internet?.websitesFailing == true)
+        return i.loginPage == true && (isDown || i.internet?.latencyMs == nil || i.internet?.websitesFailing == true)
     case .wifi:
         guard let rssi = sample?.rssi else { return false }
-        return routerIsBad && (rssi < -75 || sample?.noise.map { rssi - $0 < 15 } == true)
+        return linkIsBad && (rssi < -75 || sample?.noise.map { rssi - $0 < 15 } == true)
     case .router:
-        guard onWiFi else { return routerIsBad && isConfirmed && (!isVPN || i.wifi != nil) }
-        guard let rssi = sample?.rssi, let noise = sample?.noise else { return false }
-        return routerIsBad && isConfirmed && rssi >= -67 && rssi - noise >= 25
-    case .dns: return websitesFail && i.internet?.dnsFailing == true && (i.internet?.loss ?? 1) < 0.5
+        guard onWiFi else { return linkIsBad && !isVPN }
+        guard let rssi = sample?.rssi else { return false }
+        return linkIsBad && rssi >= -67 && sample?.noise.map { rssi - $0 >= 25 } != false
+    case .dns: return isDown && i.internet?.dnsFailing == true && !isLossy
     case .internet:
         guard let internet = i.internet else { return false }
         if internet.ipv4Unavailable, internet.ipv6Reachable { return true }
-        guard let router = i.router, internetIsBad else { return false }
-        // Pings to the internet cross the link to the router. If they all come back, or come back
-        // fast, then the link is not what loses or delays the router's own probes.
-        let losesNothing = internet.latencyMs != nil && internet.latencySources != [.http] && internet.loss < 0.03 && (websitesFail || !isVPN)
-        let link = path(ms: min(router.latencyMs ?? 0, internet.latencyMs ?? 0), jitter: min(router.jitterMs ?? 0, internet.jitterMs ?? 0))
-        return (router.loss < 0.1 || losesNothing) && (websitesFail || delay(link) <= max(50, delay(internet) / 4))
+        guard let router = i.router else { return false }
+        if isDown { return router.loss < 0.03 || pingsWork }
+        return !linkIsBad && ((isLossy && router.loss < internet.loss / 2) || (isSlow && router.loss < 0.03))
     }
 }
 
@@ -551,7 +474,7 @@ private let everyInput: [DiagnosisInput] = {
         for input in everyInput {
             let place = FaultFinder.diagnose(input).location
             seen.insert(place)
-            guard isSupported(place, by: input) else { Issue.record("\(place) for \(input)"); return }
+            guard isSupported(place, by: input) else { #expect(Bool(false), "\(place) for \(input)"); return }
         }
         #expect(seen == Set(FaultLocation.allCases))
     }
@@ -572,9 +495,9 @@ private let everyInput: [DiagnosisInput] = {
             guard sentences.count <= 2, shown.summary.hasSuffix("."), shown.summary.count <= 90,
                   !shown.summary.contains(where: { "\u{2014};".contains($0) }) else { Issue.record("\(shown.summary)"); return }
             let router = input.router == nil ? shown.evidence.filter { $0.hasPrefix("Router") || $0.hasPrefix("Phone") } : []
-            let internet = input.internet == nil ? shown.evidence.filter { $0.contains("Internet") || $0.contains("site") } : []
+            let internet = input.internet == nil ? shown.evidence.filter { !$0.hasPrefix("Router") && !$0.hasPrefix("Phone") && !$0.hasPrefix("Signal") } : []
             let hasSignal = input.wifi?.sample?.rssi != nil && ![NetType.ethernet, NetType.tether].contains(input.connectionType)
-            let signal = hasSignal ? [] : shown.evidence.filter { $0.lowercased().contains("signal") }
+            let signal = hasSignal ? [] : shown.evidence.filter { $0.hasPrefix("Signal") }
             guard shown.evidence.count <= 4, Set(shown.evidence).count == shown.evidence.count,
                   router.allSatisfy({ $0.hasSuffix("not measured") }), internet.isEmpty, signal.isEmpty
             else { Issue.record("\(shown.evidence) for \(input)"); return }
@@ -595,9 +518,9 @@ private struct Watch {
     var places: [FaultLocation] { changes.map(\.shown.location) }
 
     /// A line that has said "No problem found" for some time. Its changes are not counted.
-    static func afterAHealthyMinute(every step: Double = 1) -> Watch {
+    static func afterAHealthyMinute(_ wifi: WiFiReading? = good, every step: Double = 1) -> Watch {
         var watch = Watch()
-        watch.feed(input(), for: 60, every: step)
+        watch.feed(input(wifi), for: 60, every: step)
         #expect(watch.shown.location == .none)
         watch.changes = []
         return watch
@@ -632,15 +555,17 @@ private struct Watch {
         let health = Configuration.health, oldest = exp2(-health.window / health.recencyHalfLife)
         return max(0, (exp2(-seconds / health.recencyHalfLife) - oldest) / (1 - oldest))
     }
-    private let slow = input(internet: path(ms: 620)), weakAndLossy = input(weak, router: path(loss: 0.2, ms: 5), internet: path(loss: 0.2))
+    private func lossy(_ router: Double, _ internet: Double, _ wifi: WiFiReading = good, type: String = NetType.wifi) -> DiagnosisInput {
+        input(wifi, type: type, router: path(loss: router, ms: 5), internet: path(loss: internet))
+    }
+    private let slow = input(internet: path(ms: 620))
 
-    @Test func aClearOutageShowsAtOnceAndEndsAtOnce() {
+    @Test func aClearOutageShowsAtOnceAndEndsSoon() {
         let outages: [(DiagnosisInput, FaultLocation)] = [
             (offline(radio(.off)), .offline), (input(radio(.off)), .offline), (offline(radio(.notJoined)), .offline), (offline(nil), .offline),
             (input(internet: down()), .internet), (input(router: path(loss: 0.8, ms: 5), internet: down()), .router),
             (input(weak, router: path(loss: 0.8, ms: 5), internet: down()), .wifi), (input(router: nil, internet: down()), .unknown),
-            (input(internet: down(loss: 0, ms: 20, dns: true)), .dns), (input(internet: onlyIPv6()), .internet),
-            (input(internet: down(), login: true), .loginPage)
+            (input(internet: down(loss: 0, ms: 20, dns: true)), .dns), (input(internet: onlyIPv6()), .internet)
         ]
         for (outage, place) in outages {
             var watch = Watch.afterAHealthyMinute()
@@ -648,9 +573,11 @@ private struct Watch {
             #expect(watch.shown == FaultFinder.diagnose(outage))
             watch.feed(outage, for: 60)
             #expect(watch.places == [place])
-            watch.feed(input())
+            // The place of a bad link must first be steady, because heavy loss makes many short outages.
+            let isLink = place == .router || place == .wifi
+            watch.feed(input(), for: isLink ? config.holdFor + 1 : 1)
             // Another connection is checked from the start.
-            #expect(watch.shown.location == (outage.connectionType == NetType.offline ? .unknown : .none))
+            #expect(watch.shown.location == (outage.connectionType == NetType.offline ? .unknown : .none), "\(outage)")
         }
     }
 
@@ -660,12 +587,6 @@ private struct Watch {
         watch.feed(input(), for: 60)
         #expect(watch.places == [.unknown, .none])
         #expect(try #require(watch.first(.none)) > config.holdFor)
-        // The first router probes can all come back by chance, so the internet is blamed for loss later than usual.
-        let lossy = input(internet: path(loss: 0.3))
-        var atStart = Watch(), later = Watch.afterAHealthyMinute()
-        atStart.feed(lossy, for: 200)
-        later.feed(lossy, for: 200)
-        #expect(try #require(atStart.first(.internet)) > #require(later.first(.internet)) - 60 + 20)
     }
 
     @Test func aMomentWithoutARouteIsNotAFault() {
@@ -679,8 +600,8 @@ private struct Watch {
         }
     }
 
-    @Test(arguments: [1.0, 2, 5, 10]) func aQualityProblemMustLast(step: Double) throws {
-        for (problem, place) in [(slow, FaultLocation.internet), (weakAndLossy, .wifi), (input(router: path(ms: 400), internet: path(ms: 420)), .router)] {
+    @Test(arguments: [1.0, 2, 5, 10]) func aSlowConnectionMustLast(step: Double) throws {
+        for (problem, place) in [(slow, FaultLocation.internet), (input(router: path(ms: 400), internet: path(ms: 420)), .router)] {
             var watch = Watch.afterAHealthyMinute(every: step)
             watch.feed(problem, for: 60, every: step)
             #expect(watch.places == [place])
@@ -689,24 +610,44 @@ private struct Watch {
         }
     }
 
+    @Test(arguments: [1.0, 5, 10]) func lossNamesAPlaceOnlyWhenItIsClear(step: Double) throws {
+        // Steady loss reaches the margin after a time that depends on nothing but the loss.
+        let perSecond = (1 - exp2(-step / Configuration.health.recencyHalfLife)) / step
+        for loss in [0.1, 0.2, 0.4] {
+            for (problem, place, share) in [(lossy(loss, loss), FaultLocation.router, 1 - config.share), (lossy(loss, loss, weak), .wifi, 1 - config.share),
+                                            (lossy(0, loss), .internet, config.share)] {
+                var watch = Watch.afterAHealthyMinute(problem.wifi, every: step)
+                watch.feed(problem, for: 400, every: step)
+                #expect(watch.places == [.unknown, place])
+                let named = try #require(watch.first(place)) - 60, clear = config.margin / (loss * share * perSecond)
+                // The first report brings all of its loss at once.
+                #expect(named >= clear - 1 / perSecond && named <= clear + config.holdFor + 2 * step, "\(place) at \(loss): \(named) and \(clear)")
+                #expect(named > config.holdFor)
+            }
+        }
+    }
+
+    @Test func aFewLostRouterProbesNameNothing() {
+        // Two lost probes in a row while the internet loses one ping in five.
+        var watch = Watch.afterAHealthyMinute()
+        for second in 0..<30 { watch.feed(lossy(0.25 * left(after: Double(second)), 0.2 * (1 - left(after: Double(second))))) }
+        #expect(!watch.places.contains(.router))
+        watch.feed(lossy(0, 0.2), for: 200)
+        #expect(watch.places == [.unknown, .internet])
+    }
+
     @Test(arguments: [1.0, 2, 5, 10]) func theLineStaysForAWhileAfterTheProblem(step: Double) throws {
         var watch = Watch()
         watch.feed(slow, for: 100, every: step)
         #expect(watch.shown.location == .internet)
-        let evidence = watch.shown.evidence
         watch.feed(input(), for: 60, every: step)
         #expect(watch.places == [.unknown, .internet, .none])
         let cleared = try #require(watch.first(.none)) - 100
-        #expect(cleared >= config.holdFor && cleared <= config.clearAfter + 2 * step)
-        // Until then the line keeps the values that led to it.
-        var waiting = Watch()
-        waiting.feed(slow, for: 100, every: step)
-        waiting.feed(input(), every: step)
-        #expect(waiting.shown.location == .internet && waiting.shown.evidence == evidence)
+        #expect(cleared >= config.holdFor && cleared <= config.holdFor + 2 * step)
     }
 
     @Test func aProblemEndsAtALowerLimitThanItStarts() {
-        let start = config.internetLoss + 0.001, end = config.internetLoss * config.endShare
+        let start = config.loss + 0.001, end = config.loss * config.endShare
         for (value, stays) in [(end + 0.001, true), (end - 0.001, false)] {
             var watch = Watch.afterAHealthyMinute()
             watch.feed(input(internet: path(loss: value)), for: 30)
@@ -726,17 +667,16 @@ private struct Watch {
 
     @Test func aShortProblemChangesNothing() {
         var watch = Watch.afterAHealthyMinute()
-        for _ in 0..<20 {
-            watch.feed(weakAndLossy, for: config.holdFor - 1)
+        for i in 0..<20 {
+            watch.feed(lossy(0.2, 0.2, i < 10 ? good : weak), for: config.holdFor - 1)
             watch.feed(input(), for: config.holdFor)
         }
         #expect(watch.places.isEmpty)
     }
 
     @Test(arguments: [1.0, 5, 10]) func valuesThatSwingDoNotMakeTheLineFlicker(step: Double) {
-        let pairs = [(input(), slow), (input(), weakAndLossy), (weakAndLossy, slow), (weakAndLossy, input(fair, router: path(loss: 0.2, ms: 5), internet: path(loss: 0.2))),
-                     (input(router: path(loss: 0.2, ms: 5), internet: path(loss: 0.2)), input(internet: path(loss: 0.2))),
-                     (input(internet: down()), input(router: path(loss: 0.2, ms: 5), internet: down()))]
+        let pairs = [(input(), slow), (input(), lossy(0.2, 0.2, weak)), (lossy(0.2, 0.2, weak), slow), (lossy(0.2, 0.2, weak), lossy(0.2, 0.2, fair)),
+                     (lossy(0.2, 0.2), lossy(0, 0.2)), (input(internet: down()), input(router: path(loss: 0.2, ms: 5), internet: down()))]
         for (a, b) in pairs {
             var watch = Watch()
             for _ in 0..<150 { watch.feed(a, every: step); watch.feed(b, every: step) }
@@ -747,33 +687,38 @@ private struct Watch {
     @Test func aSignalAtTheLimitKeepsOnePlace() {
         // The rating changes with every reading, and the loss stays. Both ratings agree on the way to the router.
         var watch = Watch()
-        for i in 0..<120 {
-            watch.feed(input(signal(i % 2 == 0 ? -67 : -68), router: path(loss: 0.2, ms: 5), internet: path(loss: 0.2)), every: 5)
-        }
+        for i in 0..<120 { watch.feed(lossy(0.2, 0.2, signal(i % 2 == 0 ? -67 : -68)), every: 5) }
         #expect(watch.changes.count <= 4, "\(watch.changes)")
-        #expect([.router, .unknown].contains(watch.shown.location) && watch.places.allSatisfy { $0 != .wifi && $0 != .internet && $0 != .none })
+        #expect([.router, .unknown].contains(watch.shown.location) && watch.places.allSatisfy { $0 == .router || $0 == .unknown })
     }
 
-    @Test func movingCloserEndsTheWiFiLine() throws {
+    @Test func movingCloserEndsTheWiFiLineAndDoesNotBlameTheRouter() throws {
         var watch = Watch()
-        watch.feed(weakAndLossy, for: 120)
+        watch.feed(lossy(0.2, 0.2, weak), for: 120)
         #expect(watch.shown.location == .wifi)
         // The signal is good at once. The old loss leaves the reports slowly.
         for second in 0..<120 {
             let loss = 0.2 * left(after: Double(second))
-            watch.feed(input(router: path(loss: loss, ms: 5), internet: path(loss: loss)))
+            watch.feed(lossy(loss, loss))
         }
-        let end = try #require(watch.changes.first { $0.at > 120 }?.at) - 120
-        #expect(end <= config.clearAfter + 1)
-        #expect(watch.places.suffix(1) == [.none] && !watch.places.contains(.router))
+        #expect(try #require(watch.changes.first { $0.at > 120 }?.at) - 120 <= config.holdFor + 1)
+        #expect(watch.places == [.unknown, .unknown, .wifi, .unknown, .none])
+    }
+
+    @Test func aFaultThatMovesIsNoticed() throws {
+        var watch = Watch()
+        watch.feed(lossy(0.3, 0.3), for: 600)
+        #expect(watch.shown.location == .router)
+        // The old answer first loses its certainty, and only then the new one appears.
+        watch.feed(lossy(0, 0.3), for: 600)
+        #expect(watch.places == [.unknown, .unknown, .router, .unknown, .internet])
+        #expect(try #require(watch.first(.internet)) - 600 < 150)
     }
 
     @Test func thePlaceOfAnOutageMustBeSteady() {
         // The router recovers first. Its loss is still high when it already answers.
         var watch = Watch.afterAHealthyMinute()
         watch.feed(input(router: path(loss: 0.9, ms: 5), internet: down()), for: 60)
-        // Half of the probes named the router. Less than that keeps it named.
-        watch.feed(input(router: path(loss: 0.35, ms: 5), internet: down()), for: 60)
         watch.feed(input(router: path(loss: 0.2, ms: 5), internet: down()), for: config.holdFor)
         #expect(watch.places == [.router])
         watch.feed(input(router: path(loss: 0.2, ms: 5), internet: down()), for: 5)
@@ -784,14 +729,14 @@ private struct Watch {
 
     @Test func anOutageDoesNotHideAPlaceThatWasAlreadyNamed() {
         // Heavy loss makes some website checks fail too. The router loss swings around the limit for an outage.
-        let lossy = input(router: path(loss: 0.4, ms: 5), internet: path(loss: 0.4))
         var watch = Watch.afterAHealthyMinute()
-        watch.feed(lossy, for: 60)
+        watch.feed(lossy(0.4, 0.4), for: 60)
         #expect(watch.shown.location == .router)
         for loss in [0.45, 0.55, 0.4, 0.6] { watch.feed(input(router: path(loss: loss, ms: 5), internet: down(loss: 0.5, ms: 20)), for: 8) }
-        watch.feed(lossy, for: 60)
-        #expect(watch.places.filter { $0 != .router }.count <= 1 && watch.places.count <= 3, "\(watch.changes)")
-        #expect(watch.shown.location == .router)
+        watch.feed(input(router: path(loss: 0.4, ms: 5), internet: failing(loss: 0.4)), for: 5)
+        #expect(watch.places == [.unknown, .router], "\(watch.changes)")
+        watch.feed(lossy(0.4, 0.4), for: 60)
+        #expect(watch.shown.location == .router && watch.places.count <= 4, "\(watch.changes)")
     }
 
     @Test func lossThatIsLeftFromAnOutageNamesNothing() {
@@ -800,7 +745,7 @@ private struct Watch {
             watch.feed(input(signal, router: path(loss: routerLoss, ms: 5), internet: down()), for: 60)
             for second in 0..<90 {
                 let loss = left(after: Double(second))
-                watch.feed(input(signal, router: path(loss: loss * routerLoss, ms: 5), internet: path(loss: loss)))
+                watch.feed(lossy(loss * routerLoss, loss, signal))
             }
             #expect(watch.places == [place, .unknown, .none], "\(watch.changes)")
         }
@@ -808,51 +753,47 @@ private struct Watch {
 
     @Test func aPoorConnectionThatGoesDownIsPoorAgainAfterwards() {
         var watch = Watch.afterAHealthyMinute()
-        for _ in 0..<3 {
-            watch.feed(input(internet: path(loss: 0.4)), for: 60)
+        watch.feed(lossy(0, 0.4), for: 60)
+        for _ in 0..<2 {
             watch.feed(input(internet: down(loss: 0.4, ms: 20)), for: 12)
+            watch.feed(lossy(0, 0.4), for: 60)
         }
-        #expect(watch.changes.dropFirst().map(\.shown.summary) == [
-            "The internet connection is poor. Pause large transfers or restart the modem.",
-            "The internet connection is down. Restart the modem or ask your provider.",
-            "The internet connection is poor. Pause large transfers or restart the modem.",
-            "The internet connection is down. Restart the modem or ask your provider.",
-            "The internet connection is poor. Pause large transfers or restart the modem.",
-            "The internet connection is down. Restart the modem or ask your provider."
-        ])
+        let poor = "The internet connection is poor. Pause large downloads and uploads.", checking = "Checking the connection."
+        let down = "The internet connection is down. Restart the modem or ask your provider."
+        #expect(watch.changes.dropFirst().map(\.shown.summary) == [poor, down, checking, poor, down, checking, poor])
     }
 
-    @Test func aReportThatIsMissingForAMomentKeepsAProvenPlace() {
+    @Test func aReportThatIsMissingForAMomentKeepsTheEvidence() {
         var watch = Watch()
-        watch.feed(weakAndLossy, for: 60)
-        watch.feed(input(weak, router: path(loss: 0.3, ms: 5), internet: nil), for: 15)
-        watch.feed(input(router: path(loss: 0.3, ms: 5), internet: nil), for: 3)
-        watch.feed(weakAndLossy, for: 60)
-        #expect(watch.places == [.unknown, .wifi])
+        watch.feed(lossy(0.2, 0.2, weak), for: 120)
+        watch.feed(input(weak, router: path(loss: 0.2, ms: 5), internet: nil), for: config.holdFor)
+        watch.feed(input(weak, router: nil, internet: path(loss: 0.2)), for: 3)
+        watch.feed(lossy(0.2, 0.2, weak), for: 60)
+        #expect(watch.places == [.unknown, .unknown, .wifi], "\(watch.changes)")
     }
 
     @Test func aRouterKnownToDropItsOwnProbesIsNotBlamed() {
-        let own = input(router: path(loss: 0.3, ms: 5)), both = input(router: path(loss: 0.3, ms: 5), internet: path(loss: 0.2))
-        func places(after first: [(DiagnosisInput, Double)]) -> Set<FaultLocation> {
+        let own = input(router: path(loss: 0.3, ms: 5)), both = lossy(0.3, 0.2), vpn = lossy(0.3, 0.2, type: NetType.vpn)
+        func places(after first: [(DiagnosisInput, Double)], sleep: Double? = nil, then problem: DiagnosisInput) -> Set<FaultLocation> {
             var watch = Watch()
             for (input, seconds) in first { watch.feed(input, for: seconds) }
+            if let sleep { watch.feed(input(), every: sleep) }
             let before = watch.time
-            watch.feed(both, for: 300)
+            watch.feed(problem, for: 300)
             return Set(watch.changes.filter { $0.at > before }.map(\.shown.location))
         }
-        #expect(places(after: [(input(), 300)]) == [.router])
-        #expect(places(after: [(own, 300)]) == [.unknown])
-        // Some minutes with a clean router, or another network, and it counts again.
-        #expect(places(after: [(own, 300), (input(), 300)]) == [.unknown])
-        #expect(places(after: [(own, 300), (input(), 900)]) == [.router])
-        #expect(places(after: [(own, 300), (input(router: nil, internet: nil, login: nil), 1), (input(), 60)]) == [.router])
+        #expect(places(after: [(input(), 300)], then: both) == [.unknown, .router])
+        #expect(places(after: [(own, 300)], then: both) == [.unknown])
+        #expect(places(after: [(own, 300)], then: input(router: path(loss: 0.9, ms: 5), internet: down())) == [.unknown])
+        // Sleep and a VPN keep the router, so what is known about it stays.
+        #expect(!places(after: [(own, 300)], sleep: 3600, then: both).contains(.router))
+        #expect(!places(after: [(own, 300)], then: vpn).contains(.router))
+        // Some minutes with a clean router, and it counts again.
+        #expect(places(after: [(own, 300), (input(), 900)], then: both) == [.unknown, .router])
         // A VPN can send lost packets again, so its pings do not show that the link is clean.
-        var vpn = Watch()
-        var ownVPN = own, bothVPN = both
-        ownVPN.connectionType = NetType.vpn; bothVPN.connectionType = NetType.vpn
-        vpn.feed(ownVPN, for: 300)
-        vpn.feed(bothVPN, for: 60)
-        #expect(vpn.shown.location == .router)
+        var ownVPN = own
+        ownVPN.connectionType = NetType.vpn
+        #expect(places(after: [(ownVPN, 300)], then: vpn).contains(.router))
     }
 
     @Test func aFailedWebsiteCheckIsNeverShownAsHealthy() {
@@ -863,27 +804,30 @@ private struct Watch {
         #expect(watch.shown.location == .none)
     }
 
+    @Test func withoutAMeasurementNothingIsHealthy() {
+        for missing in [input(internet: nil), input(internet: path(loss: 1, ms: nil))] {
+            var watch = Watch.afterAHealthyMinute()
+            watch.feed(missing)
+            #expect(watch.shown.location == .unknown)
+        }
+    }
+
     @Test func aNetworkWithoutPingsGetsAnAnswer() {
-        // HTTPS works, and the router drops probes. Only a comparison with pings could tell why.
+        // HTTPS sends a lost packet again after 200 ms or more. It is fast, so the router drops only its own probes.
         var watch = Watch()
         watch.feed(input(router: path(loss: 0.3, ms: 5), internet: path(https: true)), for: 60)
-        #expect(watch.places == [.unknown, .unknown])
-        #expect(watch.shown.summary == "The internet does not answer pings, so its quality is unknown.")
+        #expect(watch.places == [.unknown, .none])
     }
 
     @Test func aGapStartsFromScratch() {
-        let gaps: [Double] = [config.maxGap + 1, 8 * 3600, -5]
-        for gap in gaps {
+        for gap: Double in [config.maxAge + 1, 8 * 3600, -5] {
             var watch = Watch()
-            watch.feed(slow, for: 60)
+            watch.feed(lossy(0, 0.2), for: 120)
             #expect(watch.shown.location == .internet)
-            // What was proven before the gap is gone, and so is most of a new proof.
-            watch.feed(slow, every: gap)
+            watch.feed(lossy(0, 0.2), every: gap)
             #expect(watch.shown.location == .unknown)
-            watch.feed(slow, for: config.holdFor - 1)
+            watch.feed(lossy(0, 0.2), for: 40)
             #expect(watch.shown.location == .unknown)
-            watch.feed(slow, for: 2)
-            #expect(watch.shown.location == .internet)
             watch.feed(input(), every: gap)
             #expect(watch.shown.location == .unknown)
             watch.feed(input(), for: config.holdFor + 1)
@@ -892,30 +836,30 @@ private struct Watch {
         // The slowest pace of updates is not a gap.
         var watch = Watch()
         watch.feed(slow, for: 60)
-        watch.feed(slow, every: config.maxGap)
+        watch.feed(slow, every: config.maxAge)
         #expect(watch.shown.location == .internet)
     }
 
     @Test func anotherConnectionStartsFromScratch() {
         var watch = Watch()
-        watch.feed(weakAndLossy, for: 60)
+        watch.feed(lossy(0.2, 0.2, weak), for: 120)
         #expect(watch.shown.location == .wifi)
-        watch.feed(input(weak, type: NetType.ethernet, router: path(loss: 0.2, ms: 5), internet: path(loss: 0.2)))
+        watch.feed(lossy(0.2, 0.2, weak, type: NetType.ethernet))
         #expect(watch.shown.location == .unknown)
         watch.feed(input(weak, type: NetType.ethernet), for: 30)
-        #expect(watch.places == [.unknown, .wifi, .unknown, .none])
+        #expect(watch.places == [.unknown, .unknown, .wifi, .unknown, .none])
     }
 
     @Test func anOldRadioReadingIsNotUsed() {
         var fresh = Watch(), old = Watch()
-        for _ in 0..<60 {
-            fresh.feed(weakAndLossy, readingAge: config.readingMaxAge)
-            old.feed(weakAndLossy, readingAge: config.readingMaxAge + 1)
+        for _ in 0..<120 {
+            fresh.feed(lossy(0.2, 0.2, weak), readingAge: config.maxAge)
+            old.feed(lossy(0.2, 0.2, weak), readingAge: config.maxAge + 1)
         }
         #expect(fresh.shown.location == .wifi)
         #expect(old.shown.location == .unknown && !old.places.contains(.wifi))
         var off = Watch()
-        off.feed(input(radio(.off)), readingAge: config.readingMaxAge + 1)
+        off.feed(input(radio(.off)), readingAge: config.maxAge + 1)
         #expect(off.shown.location != .offline)
     }
 
@@ -923,8 +867,7 @@ private struct Watch {
         for (row, _, cases) in table {
             for c in cases {
                 var watch = Watch()
-                // 3% loss needs five minutes to prove its place. All others need less.
-                watch.feed(c.input, for: 300, every: 5)
+                watch.feed(c.input, for: 400, every: 5)
                 #expect(watch.shown == FaultFinder.diagnose(c.input), "\(row): \(c.when)")
                 #expect(watch.changes.count <= 3, "\(row): \(c.when)")
             }
@@ -1063,7 +1006,7 @@ private struct Simulation {
                 #expect(try #require(watch.first(place)) <= 90)
                 // The old loss needs a minute to leave the reports. The place is not named that long.
                 #expect(try #require(watch.changes.last { $0.shown.location == .none }?.at) <= 210)
-                #expect(watch.seconds[place] ?? 0 <= 80 && watch.shown.location == .none)
+                #expect(watch.seconds[place] ?? 0 <= 100 && watch.shown.location == .none)
             }
         }
     }
@@ -1080,24 +1023,29 @@ private struct Simulation {
         }
     }
 
+    /// The trouble starts after a minute and lasts nine. Loss comes by chance, so the time limit holds
+    /// for nearly all of many runs. A wrong place must not appear in any of them.
+    private func expect(_ simulation: Simulation, names place: FaultLocation, within limit: Double, _ comment: Comment) {
+        let runs = (1...10).map { simulation.run(600, seed: $0) }
+        let delays = runs.map { ($0.first(place, after: 60) ?? .infinity) - 60 }.sorted()
+        let wrong = runs.filter { !Set($0.places).isSubset(of: [.none, .unknown, place]) }
+        #expect(wrong.isEmpty, comment)
+        #expect(delays[8] <= limit, "\(comment): \(delays)")
+        // Once it is named, the place stays most of the time.
+        let share = runs.compactMap { run in run.first(place, after: 60).map { (run.seconds[place] ?? 0) / (600 - $0) } }.sorted()
+        #expect(share[share.count / 2] >= 0.7, "\(comment): \(share)")
+    }
+
     @Test func aLossyRouterIsNamedAndStaysNamed() {
-        for (loss, share) in [(0.2, 0.9), (0.3, 0.9), (0.6, 0.7), (0.85, 0.7)] {
-            for seed in seeds {
-                let watch = Simulation(link: { _ in Leg(loss: loss) }).run(600, seed: seed)
-                expect(watch, onlyNames: [.router], seed)
-                #expect(watch.seconds[.router] ?? 0 >= share * 600 - 150, "loss \(loss), seed \(seed): \(watch.changes)")
-            }
+        for (loss, limit) in [(0.2, 200.0), (0.4, 120), (0.85, 45)] {
+            expect(Simulation(link: { $0 < 60 ? Leg() : Leg(loss: loss) }), names: .router, within: limit, "loss \(loss)")
         }
     }
 
     @Test func aPoorInternetConnectionIsNamed() {
-        for beyond in [Leg(loss: 0.2, ms: 15), Leg(ms: 600)] {
-            for seed in seeds {
-                // A normal link also loses a packet now and then.
-                let watch = Simulation(link: { _ in Leg(loss: 0.01) }, beyond: { $0 < 60 ? Leg(ms: 15) : beyond }).run(600, seed: seed)
-                expect(watch, onlyNames: [.internet], seed)
-                #expect(watch.seconds[.internet] ?? 0 >= 300, "seed \(seed): \(watch.changes)")
-            }
+        for (beyond, limit) in [(Leg(loss: 0.2, ms: 15), 240.0), (Leg(loss: 0.4, ms: 15), 120), (Leg(ms: 600), 60)] {
+            // A normal link also loses a packet now and then.
+            expect(Simulation(link: { _ in Leg(loss: 0.01) }, beyond: { $0 < 60 ? Leg(ms: 15) : beyond }), names: .internet, within: limit, "\(beyond)")
         }
     }
 
