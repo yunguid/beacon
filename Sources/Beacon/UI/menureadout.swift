@@ -2,16 +2,19 @@ import AppKit
 
 /// Semantic row types select layout; display wording is never used as a type tag.
 enum MenuReadoutKind {
-    case health, local, traffic, peak, topApps, connections, connectionApps, message, result
+    case diagnosis, health, local, wifi, traffic, peak, topApps, connections, connectionApps, message, result
 
-    var isHealth: Bool { self == .health || self == .local }
+    /// Rows with a value at the right and details below.
+    var isHealth: Bool { self == .health || self == .local || self == .wifi }
     var isDetailed: Bool { self == .result }
     var isStacked: Bool { self == .connections || self == .connectionApps }
     var usesProportionalValue: Bool { self == .topApps || self == .connectionApps }
     var label: String {
         switch self {
+        case .diagnosis: return "Diagnosis"
         case .health: return "Connection health"
         case .local: return "Local health"
+        case .wifi: return "Wi-Fi"
         case .traffic: return "Throughput"
         case .peak: return "Peak this connection"
         case .topApps: return "Top apps"
@@ -39,6 +42,8 @@ struct MenuReadout: Equatable {
     var value: String = ""
     var detail: String = ""
     var score: Int? = nil
+    /// Shown in the warning color. Health rows go by their score instead.
+    var isProblem = false
     var title: String
 
     /// `context` marks a row that is not current, such as a retained sample. The heading column
@@ -47,6 +52,23 @@ struct MenuReadout: Equatable {
     static func row(_ kind: MenuReadoutKind, value: String, qualifier: String = "", context: String = "") -> Self {
         Self(kind: kind, heading: kind.heading + (context.isEmpty ? qualifier : context), value: value,
              title: kind.label + context + qualifier + ": " + value)
+    }
+
+    /// The likely place of a problem in one sentence, and below it what supports that. nil before
+    /// the network is known.
+    static func diagnosis(_ found: Diagnosis?) -> Self {
+        guard let found else { return Self(kind: .diagnosis, heading: "", value: "Identifying network…", title: "Diagnosis: identifying network…") }
+        let evidence = found.location == .none ? [] : found.evidence
+        return Self(kind: .diagnosis, heading: "", value: found.summary, detail: evidence.joined(separator: " · "),
+                    isProblem: found.location != .none && found.location != .unknown,
+                    title: "Diagnosis: \(found.summary)" + (evidence.isEmpty ? "" : " (\(evidence.joined(separator: ", ")))"))
+    }
+
+    static func wifi(_ reading: WiFiReading?) -> Self {
+        guard let reading else { return .health(.wifi) }
+        let readout = WiFiReadout(reading)
+        return Self(kind: .wifi, heading: MenuReadoutKind.wifi.heading, value: readout.value, detail: readout.details.joined(separator: "\n"),
+                    title: "Wi-Fi: \(readout.value)" + (readout.details.isEmpty ? "" : " (\(readout.details.joined(separator: ", ")))"))
     }
 
     static func message(_ text: String) -> Self {
@@ -158,9 +180,10 @@ final class MenuReadoutView: NSView {
         heading.font = .systemFont(ofSize: 12, weight: .medium)
         heading.textColor = .secondaryLabelColor
         value.textColor = .labelColor
-        value.alignment = stacked ? .left : .right
-        value.maximumNumberOfLines = stacked ? 2 : 1
-        value.lineBreakMode = stacked ? .byWordWrapping : .byTruncatingTail
+        let wraps = stacked || kind == .diagnosis
+        value.alignment = wraps ? .left : .right
+        value.maximumNumberOfLines = wraps ? 2 : 1
+        value.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
         detail.font = .systemFont(ofSize: 11)
         detail.textColor = .secondaryLabelColor
         if kind.isHealth {
@@ -168,6 +191,9 @@ final class MenuReadoutView: NSView {
             heading.textColor = .labelColor
             value.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
             if let score = content.score, score < 95 { value.textColor = Self.warningColor }
+        } else if kind == .diagnosis {
+            value.font = .systemFont(ofSize: 13, weight: .semibold)
+            if content.isProblem { value.textColor = Self.warningColor }
         } else if kind.isDetailed {
             detail.font = .systemFont(ofSize: 12, weight: .medium)
             detail.textColor = .labelColor
@@ -180,6 +206,8 @@ final class MenuReadoutView: NSView {
         let height: CGFloat
         if kind.isHealth {
             height = 28 + textHeight(detail, width: textWidth)
+        } else if kind == .diagnosis {
+            height = 8 + textHeight(value, width: textWidth) + textHeight(detail, width: textWidth)
         } else if kind.isDetailed {
             height = 36 + textHeight(detail, width: textWidth)
         } else if stacked {
@@ -200,9 +228,16 @@ final class MenuReadoutView: NSView {
         super.layout()
         let inset: CGFloat = 14, contentWidth = bounds.width - 2 * inset
         if kind.isHealth {
-            heading.frame = NSRect(x: inset, y: 3, width: contentWidth - 70, height: 20)
-            value.frame = NSRect(x: bounds.width - inset - 65, y: 0, width: 65, height: 24)
+            // "Not connected" is wider than a score.
+            let valueWidth: CGFloat = kind == .wifi ? 120 : 65
+            heading.frame = NSRect(x: inset, y: 3, width: contentWidth - valueWidth - 5, height: 20)
+            value.frame = NSRect(x: bounds.width - inset - valueWidth, y: 0, width: valueWidth, height: 24)
             detail.frame = NSRect(x: inset, y: 24, width: contentWidth, height: bounds.height - 28)
+        } else if kind == .diagnosis {
+            let summaryHeight = textHeight(value, width: contentWidth)
+            heading.frame = .zero
+            value.frame = NSRect(x: inset, y: 4, width: contentWidth, height: summaryHeight)
+            detail.frame = NSRect(x: inset, y: 4 + summaryHeight, width: contentWidth, height: bounds.height - 8 - summaryHeight)
         } else if kind.isDetailed {
             heading.frame = NSRect(x: inset, y: 8, width: contentWidth, height: 16)
             value.frame = .zero

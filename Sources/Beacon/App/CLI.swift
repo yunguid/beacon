@@ -66,8 +66,19 @@ enum CLI {
                                   down: down, up: up, downPeak: down, upPeak: up,
                                   health: r.internetReachable ? nil : 0,
                                   internetChecks: r.internetChecks, captive: r.captive)
+        print("wifi: \(wifi())")
         if let line = jsonLine(obj) { print(line) }
         return 0
+    }
+
+    /// The Wi-Fi service of macOS can take long to answer, so the wait has an end.
+    private static func wifi() -> String {
+        let answer = Locked<WiFiReading?>(nil), answered = DispatchSemaphore(value: 0)
+        CoreWLANSource.shared.read { answer.set($0); answered.signal() }
+        _ = answered.wait(timeout: .now() + 3)
+        guard let reading = answer.value else { return "no answer" }
+        let readout = WiFiReadout(reading)
+        return ([readout.value] + readout.details).joined(separator: ", ")
     }
 
     private static func local(probeAllProtocols: Bool) -> Int32 {

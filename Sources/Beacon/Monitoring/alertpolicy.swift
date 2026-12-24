@@ -191,6 +191,12 @@ struct AlertPolicy {
     private var outage: Outage?
     private var weakFor: TimeInterval = 0
 
+    /// Whether the internet worked at the last update. nil when nothing shows it, which counts
+    /// neither as good nor as bad. The outages in the history follow the same answer.
+    private(set) var internetWorks: Bool?
+    /// No wake notice has come since the sleep notice.
+    var isAsleep: Bool { asleepFor != nil }
+
     private var drops: [TimeInterval] = []
     private var sent: [TimeInterval] = []
     private var unstable = RepeatGuard()
@@ -224,6 +230,7 @@ struct AlertPolicy {
     mutating func update(diagnosis: Diagnosis, internet: HealthReport?, wifi: WiFiReading?, wifiInUse: Bool,
                          allowed: Set<BeaconAlert.Kind>, at date: Date) -> [BeaconAlert] {
         let step = advance(to: date)
+        internetWorks = nil
         guard isAwake(after: step) else { return [] }
         if mustSettle {
             mustSettle = false
@@ -232,7 +239,8 @@ struct AlertPolicy {
 
         let quality = wifiInUse ? wifi?.sample?.quality : nil
         let linkReturned = followLink(offline: diagnosis.location == .offline, wifi, inUse: wifiInUse, step: step)
-        let works = internetWorks(diagnosis.location, internet)
+        let works = answer(diagnosis.location, internet)
+        internetWorks = works
         let ended = followOutage(works, step: step)
         followSignal(quality, inUse: wifiInUse, step: step)
 
@@ -340,8 +348,8 @@ struct AlertPolicy {
         return returned
     }
 
-    /// nil when nothing shows it. That counts neither as good nor as bad.
-    private func internetWorks(_ location: FaultLocation, _ internet: HealthReport?) -> Bool? {
+    /// The table "Is the internet down" in the docs.
+    private func answer(_ location: FaultLocation, _ internet: HealthReport?) -> Bool? {
         if location == .offline { return link == .lost ? false : nil }
         // Websites that load weigh more than a login page. Some networks only block the check for one.
         guard let internet else { return location == .loginPage ? false : nil }

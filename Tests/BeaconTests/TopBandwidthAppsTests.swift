@@ -93,6 +93,7 @@ import Testing
         let app = AppDelegate()
         app.hasResolvedIdentity = true
         app.speedTestRunning = true // Exercise the display without launching network probes.
+        app.menuIsOpen = true // Rows change only then.
         app.topAppsItem = MenuReadoutItem(readout: .row(.topApps, value: ""))
         let snapshot = AppBandwidthSnapshot(apps: [
             AppBandwidthUsage(id: "browser", name: "Browser", downBytes: 90, upBytes: 10)
@@ -114,6 +115,7 @@ import Testing
         let app = AppDelegate()
         app.hasResolvedIdentity = true
         app.speedTestRunning = true // Exercise the display without launching network probes.
+        app.menuIsOpen = true // Rows change only then.
         app.topAppsItem = MenuReadoutItem(readout: .row(.topApps, value: ""))
         app.showAppBandwidth(AppBandwidthSnapshot(apps: [], totalBytes: 0, seconds: 5), at: 0)
         app.tick(counters: nil, at: 16)

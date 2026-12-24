@@ -3,7 +3,7 @@ import Foundation
 /// Each lane owns one outstanding request. Slow work never queues more copies of itself.
 struct ProbeLane {
     private(set) var busy = false
-    private var lastStart: TimeInterval?
+    private(set) var lastStart: TimeInterval?
 
     /// The interval counts from the last start, whatever was planned at that time, so a shorter
     /// one takes effect at once.
@@ -148,6 +148,9 @@ final class LiveProbes {
     private(set) var trouble = false
     /// Runs on the main thread when `trouble` changes, also from inside `poll`.
     var troubleChanged: ((Bool) -> Void)?
+    /// Start of the round of website checks whose result `receive` gets now. There is only one
+    /// round at a time.
+    var websitesStarted: TimeInterval? { websites.lastStart }
 
     private var signs: TroubleSigns
     private var offline = false

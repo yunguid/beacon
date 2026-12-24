@@ -7,6 +7,19 @@ import Testing
         (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0
     }
 
+    /// Without blocking a thread, see `onOwnThread`.
+    private static func runHelpers(atOnce count: Int) async {
+        let group = DispatchGroup()
+        for _ in 0..<count {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                for _ in 0..<25 { _ = runProc("/usr/bin/true", []) }
+                group.leave()
+            }
+        }
+        await withCheckedContinuation { done in group.notify(queue: .global()) { done.resume() } }
+    }
+
     @Test func returnsStdout() {
         #expect(runProc("/bin/echo", ["hi"]) == "hi\n")
         #expect(runProc("/usr/bin/false", [], requireSuccess: true) == nil)
@@ -14,17 +27,9 @@ import Testing
 
     /// The probe loop runs helpers back to back on busy GCD threads whose autorelease pools rarely
     /// drain. Pipe handles left for dealloc piled up into thousands of fds until spawns failed.
-    @Test func doesNotLeakPipeDescriptors() {
+    @Test func doesNotLeakPipeDescriptors() async {
         let before = Self.openFDs()
-        let group = DispatchGroup()
-        for _ in 0..<8 {
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
-                for _ in 0..<25 { _ = runProc("/usr/bin/true", []) }
-                group.leave()
-            }
-        }
-        group.wait()
+        await Self.runHelpers(atOnce: 8)
         let grown = Self.openFDs() - before
         #expect(grown < 20, "200 helper runs left \(grown) descriptors open")
     }
@@ -38,17 +43,9 @@ import Testing
         return line.split(separator: " ").first.flatMap { Int($0) }
     }
 
-    @Test func finishedHelpersAreFreed() throws {
+    @Test func finishedHelpersAreFreed() async throws {
         guard let before = Self.liveTasks() else { return }  // heap(1) unavailable here
-        let group = DispatchGroup()
-        for _ in 0..<4 {
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
-                for _ in 0..<25 { _ = runProc("/usr/bin/true", []) }
-                group.leave()
-            }
-        }
-        group.wait()
+        await Self.runHelpers(atOnce: 4)
         let after = try #require(Self.liveTasks())
         #expect(after - before < 10, "100 helper runs left \(after - before) Process objects alive")
     }
@@ -155,6 +152,21 @@ import Testing
         #expect(named.sameNetwork(as: unnamed))
         #expect(!named.sameNetwork(as: other))
         #expect(!elsewhere.sameNetwork(as: named))
+    }
+
+    /// With a name it is a roam. Without one it can just as well be another network.
+    @Test func anotherAccessPointIsTheSameNetworkOnlyWhenItHasAName() {
+        func link(_ name: String, _ bssid: String) -> Identity {
+            Identity(iface: "en0", type: NetType.wifi, network: name, bssid: bssid, router: "192.0.2.1",
+                     rssi: nil, noise: nil, txRate: nil, channel: nil)
+        }
+        let old = "02:00:00:00:00:01", new = "02:00:00:00:00:02"
+        #expect(link("Example Network", old).sameNetwork(as: link("Example Network", new)))
+        #expect(!link("Example Network", old).sameNetwork(as: link("Other Example", new)))
+        #expect(!link(PortName.wifi, old).sameNetwork(as: link(PortName.wifi, new)))
+        var elsewhere = link("Example Network", new)
+        elsewhere.router = "192.0.2.254"
+        #expect(!link("Example Network", old).sameNetwork(as: elsewhere))
     }
 
     @Test func helperPIDsAreRememberedBoundedly() {

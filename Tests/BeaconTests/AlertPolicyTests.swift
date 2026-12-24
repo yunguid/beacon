@@ -877,7 +877,9 @@ private let hour: TimeInterval = 3600
         // The test runner has an identifier too, and a command line build is a bare file in a folder.
         #expect(!AlertDelivery.isPossible(bundle: URL(fileURLWithPath: "/usr/bin/xctest"), identifier: "com.apple.dt.xctest.tool"))
         #expect(!AlertDelivery.isPossible(bundle: Bundle.main.bundleURL, identifier: Bundle.main.bundleIdentifier))
-        #expect(AlertDelivery.settingsPage(for: "com.example.app")?.query == "id=com.example.app")
+        // The whole address: macOS 15 does not split one without slashes into its parts.
+        #expect(AlertDelivery.settingsPage(for: "com.example.app")?.absoluteString
+            == "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.example.app")
     }
 
     #if canImport(UserNotifications)

@@ -15,10 +15,14 @@ struct Identity: Equatable {
     var localRouter: LocalRouter? = nil
     func sameNetwork(as x: Identity) -> Bool {
         guard iface == x.iface && type == x.type && router == x.router, localRouter == x.localRouter else { return false }
-        if network == x.network && bssid == x.bssid { return true }
+        // Another access point of the same named network is a roam and not a new network.
+        if network == x.network && (bssid == x.bssid || networkName != nil) { return true }
         // Learning the name of the same link (Location access resolving after launch) is not a change.
         return isUnnamedWiFi || x.isUnnamedWiFi
     }
+
+    /// The real name. nil where Beacon shows "Wi-Fi" because macOS has not revealed the name.
+    var networkName: String? { type == NetType.offline || network == PortName.wifi ? nil : network }
 
     /// Wi-Fi whose SSID and BSSID macOS has not revealed yet.
     var isUnnamedWiFi: Bool { type == NetType.wifi && bssid == nil && network == PortName.wifi }
