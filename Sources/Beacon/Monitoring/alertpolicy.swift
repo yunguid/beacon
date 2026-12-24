@@ -153,6 +153,7 @@ struct AlertPolicy {
         var length: TimeInterval = 0
         /// The start or another part of it was not watched, so the length is a minimum.
         var partlyUnseen: Bool
+        /// Its end is no further drop.
         var countedAsDrop = false
     }
 
@@ -184,7 +185,6 @@ struct AlertPolicy {
     private var link = Link.notSeen
     /// How long something else than Wi-Fi has carried the traffic, such as a cable.
     private var wiredFor: TimeInterval?
-    private var network: String?
     private var hasWorked = false
     private var downFor: TimeInterval?
     private var upFor: TimeInterval?
@@ -220,15 +220,25 @@ struct AlertPolicy {
         }
     }
 
+    /// macOS has just reported a new link. Nothing about that one is from before a sleep.
+    /// - Parameter isAnother: it belongs to another network than the last one, or to a cable or a
+    ///   VPN. That is a change and not a drop.
+    mutating func joined(isAnother: Bool) {
+        if isAnother, link == .lost { forget() }
+        if link == .notSeen { link = .present }
+    }
+
     /// - Parameters:
     ///   - internet: the health report that the fault finder got. The diagnosis names the place of
     ///     a fault, which can also be a slow or lossy connection. Only the report says whether the
     ///     internet is confirmed unreachable.
+    ///   - wifi: a reading of this moment, see `WiFiReading.ifRecent`.
     ///   - wifiInUse: Wi-Fi carries the traffic, see `Identity.usesWiFi`.
+    ///   - hasNetwork: macOS names a network, so the Mac has an address and a route.
     ///   - allowed: `AlertSettings.allowed`. An alert that comes due while it is turned off is
     ///     dropped, so turning alerts on never replays an old one.
     mutating func update(diagnosis: Diagnosis, internet: HealthReport?, wifi: WiFiReading?, wifiInUse: Bool,
-                         allowed: Set<BeaconAlert.Kind>, at date: Date) -> [BeaconAlert] {
+                         hasNetwork: Bool, allowed: Set<BeaconAlert.Kind>, at date: Date) -> [BeaconAlert] {
         let step = advance(to: date)
         internetWorks = nil
         guard isAwake(after: step) else { return [] }
@@ -238,10 +248,11 @@ struct AlertPolicy {
         }
 
         let quality = wifiInUse ? wifi?.sample?.quality : nil
-        let linkReturned = followLink(offline: diagnosis.location == .offline, wifi, inUse: wifiInUse, step: step)
+        let linkReturned = followLink(isThere: hasLink(diagnosis.location, internet, hasNetwork: hasNetwork), wifi,
+                                      inUse: wifiInUse, step: step)
         let works = answer(diagnosis.location, internet)
         internetWorks = works
-        let ended = followOutage(works, step: step)
+        let ended = followOutage(works, at: diagnosis.location, step: step)
         followSignal(quality, inUse: wifiInUse, step: step)
 
         guard let alert = dueAlert(works: works, linkReturned: linkReturned, ended: ended,
@@ -317,23 +328,29 @@ struct AlertPolicy {
         return true
     }
 
+    /// nil when it is not known. Wi-Fi joins some seconds before the Mac has an address, and only
+    /// then `joined` tells which network it is. Right after a wake macOS still names the network from
+    /// before the sleep. That one may be gone until something is measured over it.
+    private func hasLink(_ location: FaultLocation, _ internet: HealthReport?, hasNetwork: Bool) -> Bool? {
+        if location == .offline { return false }
+        let isKnown = link != .notSeen || internet != nil || location == .loginPage
+        return hasNetwork && isKnown ? true : nil
+    }
+
     /// Returns whether a lost link has just come back.
-    private mutating func followLink(offline: Bool, _ wifi: WiFiReading?, inUse: Bool, step: TimeInterval) -> Bool {
-        if offline {
+    private mutating func followLink(isThere: Bool?, _ wifi: WiFiReading?, inUse: Bool, step: TimeInterval) -> Bool {
+        guard let isThere else { return false }
+        if !isThere {
             if wifi?.state == .off, !wiredFor.reached(config.settleFor) {
                 // Wi-Fi was turned off on purpose. The radio and the link are read at different
                 // moments. So the link may already have been taken for lost, or the radio may
                 // have been off for a moment while the link still seemed to be there.
                 forget()
-            } else if wifi != nil, link == .present {
+            } else if link == .present {
+                // Without an answer about the radio too. An alert waits longer than any slow answer.
                 link = .lost
             }
             return false
-        }
-        if let name = wifi?.sample?.ssid {
-            // Joining another network is a change and not a drop.
-            if link == .lost, let network, network != name { forget() }
-            network = name
         }
         if inUse { wiredFor = nil } else { wiredFor.extend(by: step) }
         let returned = link == .lost
@@ -343,7 +360,8 @@ struct AlertPolicy {
             // unstable, and not one long outage.
             downFor = nil
             outage?.countedAsDrop = true
-            drops.append(now)
+            // Wi-Fi can need more than one attempt after a wake. What did not work yet cannot drop.
+            if hasWorked { drops.append(now) }
         }
         return returned
     }
@@ -359,7 +377,7 @@ struct AlertPolicy {
     }
 
     /// Returns the outage that has just ended.
-    private mutating func followOutage(_ works: Bool?, step: TimeInterval) -> Outage? {
+    private mutating func followOutage(_ works: Bool?, at location: FaultLocation, step: TimeInterval) -> Outage? {
         if link != .notSeen { outage?.age += step }
         switch works {
         case true?:
@@ -369,7 +387,8 @@ struct AlertPolicy {
         case false?:
             upFor = nil
             downFor.extend(by: step)
-            var current = outage ?? Outage(partlyUnseen: !hasWorked)
+            // Some networks ask for a new login after each sleep. Nothing has dropped then.
+            var current = outage ?? Outage(partlyUnseen: !hasWorked, countedAsDrop: !hasWorked && location == .loginPage)
             current.length = current.age
             outage = current
         case nil:

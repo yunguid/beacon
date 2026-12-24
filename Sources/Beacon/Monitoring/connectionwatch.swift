@@ -16,6 +16,15 @@ extension Configuration {
     static let connectionWatch = ConnectionWatchConfig()
 }
 
+extension WiFiReading {
+    /// The reading, or nil when it is too old to say something about this moment. macOS sometimes
+    /// stops answering questions about the radio. The diagnosis, the alerts and the menu use the
+    /// same limit, so they never contradict each other.
+    func ifRecent(at now: Date, maxAge: TimeInterval = Configuration.faultFinder.maxAge) -> WiFiReading? {
+        abs(now.timeIntervalSince(at)) <= maxAge ? self : nil
+    }
+}
+
 struct ConnectionWatch {
     /// What one call has brought.
     struct Output: Equatable, Sendable {
@@ -114,14 +123,18 @@ struct ConnectionWatch {
         isOffline = identity.type == NetType.offline
         guard testStarted == nil else { return measured(at: date) }
         let watched = date.addingTimeInterval(-tested)
-        var reading = wifi
+        var reading = wifi?.ifRecent(at: date)
         reading?.at.addTimeInterval(-tested)
         let found = tracker.update(DiagnosisInput(identity: identity, wifi: reading, router: router,
                                                   internet: internet, loginPage: loginPage), at: watched)
         diagnosis = found
-        let alerts = policy.update(diagnosis: found, internet: internet, wifi: wifi, wifiInUse: identity.usesWiFi(wifi),
-                                   allowed: allowed, at: watched)
+        let wasAsleep = policy.isAsleep
+        // The name of the interface does not get old.
+        let alerts = policy.update(diagnosis: found, internet: internet, wifi: reading, wifiInUse: identity.usesWiFi(wifi),
+                                   hasNetwork: !isOffline, allowed: allowed, at: watched)
         guard !policy.isAsleep else { return Output(alerts: alerts) }
+        // The alerts wait only so long for a wake notice that does not come.
+        if wasAsleep { wake() }
 
         // Its name may have become known only now.
         if !isOffline { network = identity }
@@ -158,11 +171,24 @@ struct ConnectionWatch {
             outages.linkLost(at: date)
             return Output()
         }
+        // The radio was read before this link was there.
+        if identity.type == NetType.wifi, wifi?.state != .joined { wifi = nil }
+        let isAnother = isAnotherNetwork(identity)
+        policy.joined(isAnother: isAnother)
         defer { network = identity }
-        // The first network after launch and the return to the last one are not a change.
-        guard let network, !identity.sameNetwork(as: network) else { return Output() }
+        guard isAnother else { return Output() }
         outages.movedToAnotherNetwork()
-        return Output(events: [.networkChanged(at: date, name: identity.networkName)])
+        // A VPN has the name of the Wi-Fi below it, which has not changed.
+        return Output(events: [.networkChanged(at: date, name: identity.type == NetType.vpn ? PortName.vpn : identity.networkName)])
+    }
+
+    /// The first network after launch and the return to the last one are not a change. After a lost
+    /// link macOS often knows the IPv6 router a moment before the IPv4 one. The same Wi-Fi then seems
+    /// to have two routers, and only its name tells that it is the same.
+    private func isAnotherNetwork(_ identity: Identity) -> Bool {
+        guard let network, !identity.sameNetwork(as: network) else { return false }
+        let isWiFi = identity.type == NetType.wifi && network.type == NetType.wifi && identity.iface == network.iface
+        return !isWiFi || identity.networkName == nil || identity.networkName != network.networkName
     }
 
     /// Nothing is measured from the start of a speed test to the first website result after it. What
@@ -185,6 +211,9 @@ struct ConnectionWatch {
         return finish()
     }
 
+    /// Call this at a wake and empty the health trackers before the next update. That update still
+    /// gets the network from before the sleep. It may be gone, and only a report shows that it is
+    /// there. With an old report each wake would count as a lost connection.
     mutating func wake() {
         policy.settle(after: .wake)
         answered = []

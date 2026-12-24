@@ -8,6 +8,7 @@ private struct Scene {
     var internet: HealthReport? = HealthReport(score: 100, loss: 0, jitterMs: 2, latencyMs: 20)
     var wifi: WiFiReading? = joined(rssi: -60)
     var wifiInUse = true
+    var hasNetwork = true
 
     static let good = Scene()
     /// The time after a network change in which the health tracker has no report yet.
@@ -16,18 +17,13 @@ private struct Scene {
         Scene(location: location, internet: HealthReport(score: 0, loss: 1, latencyMs: nil, internetReachable: false))
     }
     static func noLink(_ radio: WiFiLinkState? = .notJoined) -> Scene {
-        Scene(location: .offline, internet: nil, wifi: radio.map { WiFiReading(at: start, state: $0) }, wifiInUse: false)
+        Scene(location: .offline, internet: nil, wifi: radio.map { WiFiReading(at: start, state: $0) }, wifiInUse: false, hasNetwork: false)
     }
     static func signal(_ rssi: Int, noise: Int? = -92) -> Scene { Scene(wifi: joined(rssi: rssi, noise: noise)) }
 
     func withSignal(_ rssi: Int) -> Scene {
         var scene = self
         scene.wifi = Scene.joined(rssi: rssi)
-        return scene
-    }
-    func on(_ network: String) -> Scene {
-        var scene = self
-        scene.wifi?.sample?.ssid = network
         return scene
     }
 
@@ -58,7 +54,7 @@ private struct Timeline {
         let end = time + duration
         while time < end {
             let sent = policy.update(diagnosis: Diagnosis(location: scene.location, summary: ""), internet: scene.internet,
-                                     wifi: scene.wifi, wifiInUse: scene.wifiInUse, allowed: allowed,
+                                     wifi: scene.wifi, wifiInUse: scene.wifiInUse, hasNetwork: scene.hasNetwork, allowed: allowed,
                                      at: Scene.start.addingTimeInterval(time + clockError))
             alerts += sent.map { (time, $0) }
             time += every
@@ -76,10 +72,12 @@ private struct Timeline {
     mutating func skip(_ duration: TimeInterval) { time += duration }
     mutating func settle(after interruption: AlertPolicy.Interruption) { policy.settle(after: interruption) }
     /// The link goes away and comes back. macOS reports a network change each time.
-    mutating func loseLink(for duration: TimeInterval, then scene: Scene, for rest: TimeInterval) {
+    mutating func loseLink(for duration: TimeInterval, radio: WiFiLinkState? = .notJoined, isAnother: Bool = false,
+                           then scene: Scene, for rest: TimeInterval) {
         settle(after: .networkChange)
-        play(.noLink(), for: duration)
+        play(.noLink(radio), for: duration)
         settle(after: .networkChange)
+        policy.joined(isAnother: isAnother)
         play(scene, for: rest)
     }
 
@@ -341,11 +339,17 @@ private let hour: TimeInterval = 3600
         #expect(day.log == [])
     }
 
-    @Test func offlineWithoutARadioReadingIsNotJudged() {
+    /// macOS can stop answering questions about the radio, and the Mac is without a network all the same.
+    @Test func lostLinkIsAnOutageWithoutARadioReadingToo() {
         var day = Timeline()
         day.play(.good, for: minute)
-        day.play(.noLink(nil), for: hour)
-        #expect(day.log == [])
+        day.loseLink(for: 10 * minute, radio: nil, then: .good, for: minute)
+        #expect(day.log == ["0:01:30 outage", "0:11:20 recovery"])
+        // The answer is only late: Wi-Fi was turned off.
+        day.settle(after: .networkChange)
+        day.play(.noLink(nil), for: 25)
+        day.play(.noLink(.off), for: hour)
+        #expect(day.alerts.count == 2)
     }
 
     @Test func firstSecondsAfterTheStartAreQuiet() {
@@ -468,15 +472,14 @@ private let hour: TimeInterval = 3600
     }
 
     @Test func changingNetworksByHandIsNotADrop() {
-        func afterSixChanges(to networks: [String]) -> [String] {
+        func afterSixLosses(isAnother: Bool) -> [String] {
             var day = Timeline()
-            day.play(.good.on("Example Network"), for: minute)
-            for network in networks { day.loseLink(for: 5, then: .good.on(network), for: 5 * minute) }
+            day.play(.good, for: minute)
+            for _ in 0..<6 { day.loseLink(for: 5, isAnother: isAnother, then: .good, for: 5 * minute) }
             return day.log
         }
-        let (home, other) = ("Example Network", "Example Network 2")
-        #expect(afterSixChanges(to: [other, home, other, home, other, home]) == [])
-        #expect(afterSixChanges(to: [home, home, home, home, home, home]) == ["0:16:20 unstable"])
+        #expect(afterSixLosses(isAnother: true) == [])
+        #expect(afterSixLosses(isAnother: false) == ["0:16:20 unstable"])
     }
 
     // MARK: Limits
@@ -712,6 +715,23 @@ private let hour: TimeInterval = 3600
         day.play(.dead(), for: 25)
         day.play(.good, for: hour)
         #expect(day.log == [])
+    }
+
+    /// macOS still names the network from before the sleep, and the line in the menu can keep its
+    /// place for some seconds. Neither shows that there is a link that can be lost.
+    @Test(arguments: [FaultLocation.unknown, .wifi]) func networkFromBeforeTheSleepCannotBeLost(shown: FaultLocation) {
+        var day = Timeline(every: 1)
+        day.play(.good, for: minute)
+        for _ in 0..<5 {
+            day.settle(after: .sleep)
+            day.skip(9)
+            day.settle(after: .wake)
+            day.play(Scene(location: shown, internet: nil), for: 1)
+            day.loseLink(for: 2 * minute, then: .good, for: 10 * minute)
+        }
+        #expect(day.log == [])
+        day.play(.dead(), for: minute)
+        #expect(day.log == ["1:02:05 outage"])
     }
 
     @Test func outageThatStartsDuringANetworkChangeIsToldOnceAfterSettling() {

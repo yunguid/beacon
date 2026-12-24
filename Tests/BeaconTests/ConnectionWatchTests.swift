@@ -18,6 +18,7 @@ private final class Day {
         set { conditions.network = newValue }
     }
     var radio = WiFiLinkState.joined
+    private var lastRadio: WiFiLinkState?
     /// macOS answers no question about the radio.
     var radioIsSilent = false
     var rssi = -60
@@ -38,7 +39,13 @@ private final class Day {
                                localRouter: LocalRouter(interface: "en0", address: "192.0.2.1"))
     static let offline = Identity(iface: nil, type: NetType.offline, network: nil, bssid: nil, router: nil, rssi: nil,
                                   noise: nil, txRate: nil, channel: nil)
+    static let cable = Identity(iface: "en7", type: NetType.ethernet, network: "USB LAN", bssid: nil, router: "192.0.2.1",
+                                rssi: nil, noise: nil, txRate: nil, channel: nil,
+                                localRouter: LocalRouter(interface: "en7", address: "192.0.2.1"))
+    static let vpn = Identity(iface: "utun4", type: NetType.vpn, network: "Example Network", bssid: "02:00:00:00:00:01",
+                              router: "198.51.100.1", rssi: nil, noise: nil, txRate: nil, channel: nil, localRouter: home.localRouter)
     static let dead = ProbeSimulation.Network(pings: .silent, websites: .silent, https: .silent)
+    static let loginPage = ProbeSimulation.Network(pings: .silent, websites: .refused, https: .refused, portal: .portal)
 
     init(onBattery: Bool = false, identity: Identity = Day.home, radio: WiFiLinkState = .joined,
          network: ProbeSimulation.Network = .init()) {
@@ -67,6 +74,7 @@ private final class Day {
         guard !radioIsSilent else { return }
         let sample = WiFiSample(at: date(now), interface: "en0", ssid: name, bssid: bssid, rssi: rssi, noise: -92, txRateMbps: 780)
         keep(watch.add(WiFiReading(at: date(now), state: radio, sample: radio == .joined ? sample : nil)))
+        if radio != lastRadio { lastRadio = radio; update() }
     }
 
     private func update() {
@@ -122,25 +130,33 @@ private final class Day {
         readRadio()
     }
 
+    /// The radio joins before the Mac has an address and with it a network.
     func joinAgain(_ identity: Identity = Day.home) {
         radio = .joined
-        network = .init()
         name = identity.network
-        move(to: identity)
         readRadio()
+        network = .init()
+        move(to: identity)
     }
 
-    /// - Parameter work: seconds in the middle in which the Mac works a little, without saying so.
-    func sleep(for duration: TimeInterval, work: TimeInterval = 0) {
+    /// The first update after a wake still has the network from before the sleep.
+    /// - Parameters:
+    ///   - work: seconds in the middle in which the Mac works a little, without saying so.
+    ///   - notices: the ones that macOS sends.
+    func sleep(for duration: TimeInterval, work: TimeInterval = 0, notices: (sleep: Bool, wake: Bool) = (true, true)) {
         let end = now + duration
-        keep(watch.sleep())
+        if notices.sleep { keep(watch.sleep()) }
         if work > 0 {
             probes.sleep(until: now + duration / 2)
             play(for: work)
         }
         probes.sleep(until: end)
-        watch.wake()
-        probes.restart()
+        if notices.wake {
+            watch.wake()
+            probes.restart()
+            loginPage = nil
+        }
+        update()
     }
 
     func speedTest(for duration: TimeInterval, halfway: () -> Void = {}) {
@@ -340,6 +356,39 @@ private let start: TimeInterval = 4 * minute
         #expect(day.events == [])
     }
 
+    /// The last reading was a weak signal. Then macOS does not answer for 20 minutes.
+    @Test func anOldReadingIsNoWeakSignal() {
+        let day = Day()
+        day.play(until: start)
+        day.rssi = -85
+        day.play(for: 10)
+        day.radioIsSilent = true
+        day.play(for: 20 * minute)
+        #expect(day.alertLog == [] && day.places.last?.place == FaultLocation.none)
+        day.radioIsSilent = false
+        day.play(for: 6 * minute)
+        #expect(day.alertKinds == [.weakWiFi])
+
+        let old = WiFiReading(at: Day.launch, state: .joined, sample: WiFiSample(at: Day.launch, interface: "en0", rssi: -85, noise: -92))
+        func row(after age: TimeInterval) -> MenuReadout { .wifi(old.ifRecent(at: Day.launch.addingTimeInterval(age))) }
+        #expect(row(after: 30) == .wifi(old))
+        #expect(row(after: 31) == .wifi(nil) && row(after: -31) == .wifi(nil))
+    }
+
+    @Test func aLinkLostWhileTheRadioIsSilentIsAnOutage() {
+        let day = Day()
+        day.play(until: start)
+        day.radioIsSilent = true
+        day.play(for: 2 * minute)
+        day.loseLink()
+        day.play(for: minute)
+        #expect(day.alertKinds == [.outage])
+        day.radioIsSilent = false
+        day.joinAgain()
+        day.play(for: minute)
+        #expect(day.outages.map(\.start) == [start + 2 * minute] && day.outages.first?.end != nil)
+    }
+
     @Test func anOutageAfterWiFiWasOffBeginsWithTheNewLink() throws {
         let day = Day()
         day.play(until: start)
@@ -420,6 +469,44 @@ private let start: TimeInterval = 4 * minute
         #expect(day.events.last == .networkChanged(at: Day.launch.addingTimeInterval(start + 120), name: nil))
     }
 
+    /// There is no network for a moment each time.
+    @Test(arguments: ["USB LAN", "VPN"]) func aCableOrAVPNThatComesAndGoesIsNoDrop(name: String) {
+        let day = Day(), other = name == "VPN" ? Day.vpn : Day.cable
+        day.play(until: start)
+        for _ in 0..<3 {
+            for network in [other, Day.home] {
+                day.loseLink()
+                day.play(for: 6)
+                day.joinAgain(network)
+                day.play(for: 3 * minute)
+            }
+        }
+        let names = day.events.map { if case .networkChanged(_, let name) = $0 { name } else { "\($0)" } }
+        #expect(names == [name, "Example Network", name, "Example Network", name, "Example Network"])
+        #expect(day.alertLog == [])
+        // So a real outage is still the first one.
+        day.network = Day.dead
+        day.play(for: minute)
+        #expect(day.alertKinds == [.outage])
+    }
+
+    /// After a lost link macOS often knows the IPv6 router first.
+    @Test func theSameWiFiWithAnotherRouterIsNoChange() {
+        var first = Day.home
+        first.router = "fe80::1%en0"
+        first.localRouter = LocalRouter(interface: "en0", address: "fe80::1%en0")
+        let day = Day()
+        day.play(until: start)
+        day.loseLink()
+        day.play(for: 3)
+        day.joinAgain(first)
+        day.play(for: 1)
+        day.joinAgain()
+        day.play(for: minute)
+        #expect(day.events.count == 2)
+        #expect(day.hasOutages((start, day.answer(from: start + 3), .offline)), "\(day.outages)")
+    }
+
     @Test func sleepInAnOutageDoesNotEndIt() throws {
         let day = Day()
         day.play(until: start)
@@ -435,7 +522,8 @@ private let start: TimeInterval = 4 * minute
         #expect(day.alerts.last?.alert.body.contains("at least") == true)
     }
 
-    @Test func sleepIsNoOutage() {
+    /// - Parameter radioIsLate: without Wi-Fi events from macOS the radio is read after the Mac has an address.
+    @Test(arguments: [false, true]) func sleepIsNoOutage(radioIsLate: Bool) {
         let day = Day()
         day.play(until: start)
         // The last pings before the sleep are never answered, and Wi-Fi needs a while afterwards.
@@ -445,10 +533,66 @@ private let start: TimeInterval = 4 * minute
         #expect(day.points(start + 10..<start + 60 * minute).count == 0)
         day.loseLink()
         day.play(for: 40)
+        day.radioIsSilent = radioIsLate
         day.joinAgain()
-        day.play(for: 120)
+        day.play(for: 6)
+        day.radioIsSilent = false
+        day.play(for: 114)
         #expect(day.events == [] && day.alertLog == [])
         #expect(day.points.allSatisfy { ($0.loss ?? 0) == 0 && ($0.health ?? 100) == 100 })
+    }
+
+    /// Wi-Fi joins again after each wake. One of the two notices can be missing.
+    @Test(arguments: [(true, true), (true, false), (false, true)])
+    func aWakeIsNotALostLink(sleepNotice: Bool, wakeNotice: Bool) {
+        let day = Day()
+        day.play(until: start)
+        for length in [8, 25, 15 * minute, 60 * minute] {
+            day.sleep(for: length, notices: (sleepNotice, wakeNotice))
+            day.play(for: 0.5)
+            day.loseLink()
+            day.play(for: 4)
+            day.joinAgain()
+            // Without a wake notice Beacon waits for ten minutes.
+            day.play(for: 11 * minute)
+        }
+        #expect(day.events == [] && day.alertLog == [])
+        // So a real outage is still the first one.
+        let dead = day.probes.now
+        day.network = Day.dead
+        day.play(for: 2 * minute)
+        #expect(day.hasOutages((day.round(from: dead), nil, .internet)), "\(day.outages)")
+        #expect(day.alertKinds == [.outage])
+    }
+
+    @Test func aSecondAttemptToJoinAfterAWakeIsNoDrop() {
+        let day = Day()
+        day.play(until: start)
+        for _ in 0..<4 {
+            day.sleep(for: 10 * minute)
+            for pause in [2, 5 * minute] {
+                day.loseLink()
+                day.play(for: 3)
+                day.joinAgain()
+                day.play(for: pause)
+            }
+        }
+        #expect(day.alertLog == [])
+    }
+
+    @Test func aWakeInAPlaceWithoutANetworkIsNoOutage() {
+        let day = Day()
+        day.play(until: start)
+        day.sleep(for: 60 * minute)
+        day.loseLink()
+        day.play(for: 10 * minute)
+        #expect(day.events == [] && day.alertLog == [])
+        // A network that is there only for a moment counts, although nothing was measured.
+        day.joinAgain()
+        day.play(for: 4)
+        day.loseLink()
+        day.play(for: minute)
+        #expect(day.alertKinds == [.outage])
     }
 
     @Test func aSpeedTestIsNotCounted() throws {
@@ -518,9 +662,29 @@ private let start: TimeInterval = 4 * minute
         #expect(day.places.last?.place == FaultLocation.none)
     }
 
+    @Test func aLoginPageAfterEachWakeIsNoDrop() {
+        let day = Day()
+        day.play(until: start)
+        for _ in 0..<4 {
+            day.sleep(for: 10 * minute)
+            day.loseLink()
+            day.play(for: 3)
+            day.joinAgain()
+            day.network = Day.loginPage
+            day.play(for: 45)
+            day.network = .init()
+            day.play(for: 5 * minute)
+        }
+        #expect(day.places.map(\.place).filter { $0 == .loginPage }.count == 4)
+        #expect(day.events == [] && day.alertLog == [])
+        // The login ends while the Mac is awake.
+        day.network = Day.loginPage
+        day.play(for: 3 * minute)
+        #expect(day.outages.map(\.location) == [.loginPage] && day.alertKinds == [.outage])
+    }
+
     @Test func aLoginPageBeforeTheFirstWebsiteIsNoOutage() {
-        let page = ProbeSimulation.Network(pings: .silent, websites: .refused, https: .refused, portal: .portal)
-        let day = Day(network: page)
+        let day = Day(network: Day.loginPage)
         day.play(for: 3 * minute)
         #expect(day.places.last?.place == .loginPage)
         #expect(day.alertKinds == [.outage])

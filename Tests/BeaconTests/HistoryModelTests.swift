@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import Testing
 @testable import Beacon
@@ -864,6 +867,28 @@ private extension HistoryFeed.Content {
         #expect(controller.feed == nil)
         await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
         #expect(window.contentView == nil)
+    }
+
+    /// Beacon hides itself when nothing is left that could get the keys. The About panel must stay.
+    @Test func theKeyboardGoesToTheNextAppWithTheLastWindow() {
+        func open(_ style: NSWindow.StyleMask) -> NSWindow {
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 100), styleMask: style, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.orderFrontRegardless()
+            return window
+        }
+        let history = open([.titled, .closable]), about = open([.titled, .closable]), menuBarItem = open(.borderless)
+        func mustHide(isActive: Bool = true) -> Bool {
+            HistoryWindowController.isLeftWithoutAWindow(isActive: isActive, windows: [history, about, menuBarItem])
+        }
+        #expect(!mustHide())
+        history.close()
+        #expect(!mustHide())
+        about.close()
+        #expect(mustHide())
+        // Another app is active, for example after a click on the close button of a window behind it.
+        #expect(!mustHide(isActive: false))
+        menuBarItem.close()
     }
 }
 #endif

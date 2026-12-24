@@ -83,7 +83,7 @@ extension AppDelegate: NSMenuDelegate {
         speedActionItem?.toolTip = speedBudgetDescription()
         let radio = wifiMonitor.latest
         wifiItem?.isHidden = radio?.state == .noAdapter
-        wifiItem?.content = .wifi(radio)
+        wifiItem?.content = .wifi(radio?.ifRecent(at: Date()))
         guard hasResolvedIdentity else {
             healthItem?.content = .health(.health, status: "identifying network…")
             localHealthItem?.content = .health(.local, status: "identifying network…")
