@@ -542,6 +542,7 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
         if window.isMiniaturized { window.deminiaturize(nil) }
         // An app without a Dock icon is not active when its menu closes. Without this, the window
         // opens behind the windows of the active app and gets no keys.
+        app.unhideWithoutActivation()
         app.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
@@ -601,7 +602,18 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
         window.setFrameAutosaveName("")
         // AppKit still uses the window until the close is done, so the last reference goes one turn
         // later. The views go too, in case something else holds the window for longer.
-        DispatchQueue.main.async { window.contentView = nil }
+        DispatchQueue.main.async {
+            window.contentView = nil
+            let app = NSApplication.shared
+            if Self.isLeftWithoutAWindow(isActive: app.isActive, windows: app.windows) { app.hide(nil) }
+        }
+    }
+
+    /// An app without a Dock icon stays active when its last window has closed, and no app gets the
+    /// keys then. Hiding Beacon activates the next app in line. The item in the menu bar stays, but
+    /// an open About panel would disappear.
+    static func isLeftWithoutAWindow(isActive: Bool, windows: [NSWindow]) -> Bool {
+        isActive && !windows.contains { $0.isVisible && $0.canBecomeKey }
     }
 }
 
