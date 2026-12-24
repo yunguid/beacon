@@ -269,3 +269,32 @@ jobs:
       - run: swiftc -O try/ui.swift -o /tmp/ui
       - run: bash try/about3.sh
         timeout-minutes: 9
+  dock:
+    if: contains(github.event.head_commit.message, '[dock]')
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash try/pretend.sh && bash try/trace.sh
+      - run: make app ARCHS=$(uname -m) && mkdir -p /tmp/new && cp -R Beacon.app /tmp/new/
+      - run: |
+          perl -0pi -e 's/isActive && closed\?\.styleMask\.contains\(\.titled\) == true/isActive/' Sources/Beacon/UI/historywindow.swift
+          git diff --stat; grep -n "isActive$" Sources/Beacon/UI/historywindow.swift
+          make app ARCHS=$(uname -m) && mkdir -p /tmp/old && cp -R Beacon.app /tmp/old/
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/dock.sh
+        timeout-minutes: 9
+  loc26:
+    if: contains(github.event.head_commit.message, '[loc26]')
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make app ARCHS=$(uname -m)
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/loctest.sh
+        timeout-minutes: 12

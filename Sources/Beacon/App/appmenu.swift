@@ -226,11 +226,12 @@ extension AppDelegate: NSMenuDelegate {
 
     /// For the history window and for the About panel, which belongs to AppKit.
     @MainActor func hideWithTheLastWindow() {
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            let closed = note.object as? NSWindow
             // The window counts as visible until the close is done.
             DispatchQueue.main.async {
                 let app = NSApplication.shared
-                if HistoryWindowController.isLeftWithoutAWindow(isActive: app.isActive, windows: app.windows) { app.hide(nil) }
+                if HistoryWindowController.isLeftWithoutAWindow(after: closed, isActive: app.isActive, windows: app.windows) { app.hide(nil) }
             }
         }
     }

@@ -120,6 +120,12 @@ case "center":
             }) { print(center(frame(hit))); break outer }
         }
     }
+case "minimize":
+    for app in applications(args[1]) {
+        for window in (read(accessible(app), "AXWindows") as? [AXUIElement]) ?? [] where string(window, "AXSubrole") == "AXStandardWindow" {
+            print("minimize:", AXUIElementSetAttributeValue(window, "AXMinimized" as CFString, kCFBooleanTrue).rawValue)
+        }
+    }
 case "close":
     for app in applications(args[1]) {
         for root in roots(accessible(app)) {

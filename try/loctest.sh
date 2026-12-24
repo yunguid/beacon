@@ -4,6 +4,12 @@ sed '/^say "this Mac"/,$d' try/look.sh > /tmp/common.sh; source /tmp/common.sh #
 sed -n '/^daemon=/,/^sudo -u _locationd/p' try/location.sh > /tmp/services.sh; source /tmp/services.sh
 swiftc -O try/loctest.swift -o /tmp/loctest || exit 1
 touch /tmp/loctest.log
+say "wait until macOS gives out icons, because its question has one"
+swiftc -O try/about.swift -o /tmp/about && mkdir -p /tmp/warm.app/Contents/MacOS && cp /tmp/about /tmp/warm.app/Contents/MacOS/about
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>io.github.yunguid.warm</string><key>CFBundleExecutable</key><string>about</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>' > /tmp/warm.app/Contents/Info.plist
+codesign --force --sign - /tmp/warm.app 2>/dev/null
+/tmp/warm.app/Contents/MacOS/about & warm=$!
+for i in $(seq 1 180); do kill -0 $warm 2>/dev/null || break; sleep 1; done; echo "waited $i s"
 started=$(date "+%Y-%m-%d %H:%M:%S")
 
 one() { # mode, options of codesign

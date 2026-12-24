@@ -1,7 +1,7 @@
 #!/bin/bash
-# Lets the app write down when it is asked for the About panel or the history, and when it hides itself. Temporary.
+# Lets the app write down when it is asked for the history, and when it hides itself. Temporary.
 f=Sources/Beacon/App/appmenu.swift
-perl -0pi -e 's/(\@objc func showAbout\(_ sender: Any\?\) \{\n)/$1        NSLog("TRY about chosen, active \\(NSApp.isActive), hidden \\(NSApp.isHidden)")\n        defer { NSLog("TRY about shown: \\(NSApp.windows.map { "\\(type(of: \$0)) \\(\$0.isVisible) \\(\$0.styleMask.contains(.titled))" })") }\n/' $f
-perl -0pi -e 's/queue: \.main\) \{ _ in\n/queue: .main) { note in\n            let closing = note.object.map { "\\(type(of: \$0))" } ?? "-"; NSLog("TRY closes: \\(closing)")\n/' $f
-perl -0pi -e 's/windows: app\.windows\) \{ app\.hide\(nil\) \}/windows: app.windows) { NSLog("TRY hides after \\(closing)"); app.hide(nil) }/' $f
-grep -n "TRY" $f
+perl -0pi -e 's/let closed = note\.object as\? NSWindow\n/let closed = note.object as? NSWindow\n            let name = note.object.map { "\\(type(of: \$0))" } ?? "-"; NSLog("TRY closes: \\(name)")\n/' $f
+perl -0pi -e 's/windows: app\.windows\) \{ app\.hide\(nil\) \}/windows: app.windows) { NSLog("TRY hides after \\(name)"); app.hide(nil) }/' $f
+perl -0pi -e 's/(    func show\(\) \{\n)/$1        NSLog("TRY history chosen, active \\(NSApplication.shared.isActive), hidden \\(NSApplication.shared.isHidden)")\n/' Sources/Beacon/UI/historywindow.swift
+grep -n "TRY" $f Sources/Beacon/UI/historywindow.swift

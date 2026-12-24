@@ -607,9 +607,13 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
 
     /// An app without a Dock icon stays active when its last window has closed, and no app gets the
     /// keys then. Hiding Beacon activates the next app in line. The item in the menu bar stays, but
-    /// an open About panel would disappear. The item has a window of its own, without a title bar.
-    static func isLeftWithoutAWindow(isActive: Bool, windows: [NSWindow]) -> Bool {
-        isActive && !windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+    /// an open About panel would disappear.
+    ///
+    /// The item and the menu have windows of their own, without a title bar. The menu closes just before
+    /// its command opens the history or the About panel. Hiding then would take the new window away.
+    static func isLeftWithoutAWindow(after closed: NSWindow?, isActive: Bool, windows: [NSWindow]) -> Bool {
+        isActive && closed?.styleMask.contains(.titled) == true
+            && !windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
     }
 }
 
