@@ -4,6 +4,8 @@ import Foundation
 /// A bounded JSONL log. Ordinary appends do constant filesystem work; compaction reads only
 /// the retained tail in bounded chunks and atomically replaces the original file.
 final class StatsLog {
+    /// Names of the file that takes the place of a log that gets too long.
+    static let tempPrefix = ".stats-", tempSuffix = ".tmp"
     static let maxBytes = Configuration.logging.statsMaxBytes
 
     enum LogError: Error {
@@ -103,7 +105,7 @@ final class StatsLog {
         }
         try input.seek(toOffset: start)
 
-        let temporary = url.deletingLastPathComponent().appendingPathComponent(".stats-\(UUID().uuidString).tmp")
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(Self.tempPrefix + UUID().uuidString + Self.tempSuffix)
         let output = try openFile(temporary, flags: O_WRONLY | O_CREAT | O_EXCL)
         defer {
             try? output.close()

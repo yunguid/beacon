@@ -7,6 +7,7 @@ private final class BandwidthLoggingApp: AppDelegate {
         super.init()
         hasResolvedIdentity = true
         speedTestRunning = true // These counter tests must not launch real network probes.
+        clock.change(to: .menuOpen) // One reading a second. A longer interval allows longer gaps.
     }
     var lines: [String] = []
     var displayedRates: [BandwidthRates] = []

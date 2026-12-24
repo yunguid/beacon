@@ -8,14 +8,17 @@ import AppKit
 import CoreLocation
 import Network
 
-/// Removes temporary files a crashed run left behind. Recent ones may belong to a running copy.
-func removeStaleTempFiles(olderThan age: TimeInterval = Configuration.reliability.staleTempFileAge) {
+/// Removes temporary files a crashed run left behind, also those of a log that was being shortened
+/// in `dataFolder`. Recent ones may belong to a running copy.
+func removeStaleTempFiles(dataFolder: URL, olderThan age: TimeInterval = Configuration.reliability.staleTempFileAge) {
     let fm = FileManager.default
-    let dir = fm.temporaryDirectory
-    guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
+    func names(in folder: URL) -> [String] { (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] }
+    let files = names(in: fm.temporaryDirectory).filter { $0.hasPrefix(Latency.tempPrefix) }
+        .map(fm.temporaryDirectory.appendingPathComponent)
+        + names(in: dataFolder).filter { $0.hasPrefix(StatsLog.tempPrefix) && $0.hasSuffix(StatsLog.tempSuffix) }
+        .map(dataFolder.appendingPathComponent)
     var removed = 0
-    for name in names where name.hasPrefix(Latency.tempPrefix) {
-        let url = dir.appendingPathComponent(name)
+    for url in files {
         guard let modified = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
               Date().timeIntervalSince(modified) > age else { continue }
         if (try? fm.removeItem(at: url)) != nil { removed += 1 }
@@ -23,8 +26,51 @@ func removeStaleTempFiles(olderThan age: TimeInterval = Configuration.reliabilit
     if removed > 0 { DiagLog.shared.info("app", "removed \(removed) stale temporary files") }
 }
 
+/// Work that is needed only now and then. It runs in the first tick after it is due, or a little
+/// before that, instead of waking the Mac for itself.
+struct OccasionalJob {
+    let interval: TimeInterval
+    private var last = BandwidthClock.now()
+
+    init(every interval: TimeInterval) { self.interval = interval }
+
+    mutating func isDue(at now: TimeInterval) -> Bool {
+        guard now - last >= interval - min(1, interval / 10) else { return false }
+        last = now
+        return true
+    }
+}
+
+/// Connects the parts: measures, asks `ConnectionWatch` what it means, and shows it. The menu is in
+/// appmenu.swift and the speed test in speedtestmenu.swift.
 class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     var statusRenderer: StatusBarRenderer?
+    var diagnosisItem: MenuReadoutItem?
+    var wifiItem: MenuReadoutItem?
+    var weakWiFiAlertsItem: NSMenuItem?
+    var alertsBlockedItem: NSMenuItem?
+    /// Rows change only while they can be seen.
+    var menuIsOpen = false
+    /// The one timer for everything that repeats. It does nothing before the launch has finished.
+    let clock = WakeClock(level: .normal)
+    var isRunning = false
+    var identityJob = OccasionalJob(every: Configuration.monitoring.identityInterval)
+    var statsJob = OccasionalJob(every: Configuration.logging.statsInterval)
+    var heartbeatJob = OccasionalJob(every: Configuration.logging.heartbeatInterval)
+    /// Keeps App Nap from delaying the clock.
+    var napGuard: NSObjectProtocol?
+    // Created at launch, so that a delegate in a test never reaches macOS or the real files.
+    var power: PowerMonitor?
+    var history: HistoryStore?
+    var historyWindow: HistoryWindowController?
+    var notifier: Notifier?
+    let alertSettings = AlertSettings()
+    let wifiMonitor = WiFiMonitor()
+    var watch = ConnectionWatch()
+    var loggedDiagnosis: Diagnosis?
+    var wifiState: WiFiLinkState?
+    /// The reports of the last refresh. The menu, the history and the alerts all use these.
+    var reports: (internet: HealthReport?, router: HealthReport?) = (nil, nil)
     var peakItem: MenuReadoutItem?
     var rateItem: MenuReadoutItem?
     var topAppsItem: MenuReadoutItem?
@@ -49,9 +95,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     var speedActionItem: NSMenuItem?
     /// Low Data Mode or a metered (e.g. iPhone hotspot) path: smaller speed test budget.
     var pathIsLowData = false
-    var speedTestCooldownUntil = Date.distantPast
+    var speedTestCooldownUntil: TimeInterval = 0
     var bandwidth = BandwidthTracker()
-    var lastLatMs: Double?; var lastLatSrc: String?; var lastLatAt: Date?
+    var lastLatMs: Double?; var lastLatSrc: String?; var lastLatAt: TimeInterval?
     var recentLats: [Double] = []
     var health = LiveHealthTracker()
     let liveProbes = LiveProbes()
@@ -82,12 +128,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     var probeStats = ProbeStatsWindow()
     var idQ = DispatchQueue(label: "beacon.id", qos: .utility, autoreleaseFrequency: .workItem)
 
-    var statsURL: URL {
+    var statsURL: URL { dataFolder.appendingPathComponent("stats.jsonl") }
+
+    var dataFolder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         let d = base.appendingPathComponent("Beacon", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d.appendingPathComponent("stats.jsonl")
+        return d
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -104,55 +152,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         statsQ.async { [self] in
             do { try statsLog.trimIfNeeded(at: statsURL) }
             catch { DiagLog.shared.error("stats", "unable to trim stats log: \(error.localizedDescription)") }
-            removeStaleTempFiles()
+            removeStaleTempFiles(dataFolder: dataFolder)
         }
+        let history = HistoryStore(directory: dataFolder)
+        self.history = history
+        historyWindow = HistoryWindowController(history: history)
+        let notifier = Notifier()
+        notifier.onClick = { [weak self] in self?.showHistory(nil) }
+        notifier.onPermissionChange = { [weak self] in
+            self?.askForAlertPermission()
+            self?.updateAlertItems()
+        }
+        self.notifier = notifier
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusRenderer = StatusBarRenderer(statusItem: item)
         statusRenderer?.render(lat: "…", health: StatusBarRenderer.calibratingText, down: "0B", up: "0B",
                                showThroughput: false, calibrating: true)
-        let menu = NSMenu()
-        let hi = MenuReadoutItem(readout: .health(.health))
-        hi.isEnabled = false; menu.addItem(hi); healthItem = hi
-        func diagnosticRow(_ title: String) -> MenuReadoutItem {
-            let row = MenuReadoutItem(readout: .message(title))
-            row.isEnabled = false; row.isHidden = true; menu.addItem(row)
-            return row
-        }
-        reconnectsItem = diagnosticRow("0 reconnects in past 5 mins")
-        let local = MenuReadoutItem(readout: .health(.local))
-        local.isEnabled = false; menu.addItem(local); localHealthItem = local
-        menu.addItem(.separator())
-        let rate = MenuReadoutItem(readout: .row(.traffic, value: "—"))
-        rate.isEnabled = false; menu.addItem(rate); rateItem = rate
-        let topApps = MenuReadoutItem(readout: .row(.topApps, value: "measuring…"))
-        topApps.isEnabled = false; menu.addItem(topApps); topAppsItem = topApps
-        let peak = MenuReadoutItem(readout: .row(.peak, value: "—"))
-        peak.isEnabled = false; menu.addItem(peak); peakItem = peak
-        menu.addItem(.separator())
-        let speed = MenuReadoutItem(readout: .detail(.result, ""))
-        speed.isEnabled = false; speed.isHidden = true; menu.addItem(speed); speedItem = speed
-        let st = KeepOpenMenuItem(title: speedActionTitle(), action: #selector(runSpeedTest), keyEquivalent: "")
-        st.target = self; st.isEnabled = false; menu.addItem(st); speedActionItem = st
-        st.toolTip = speedBudgetDescription()
-        menu.addItem(.separator())
-        let diagnostics = NSMenuItem(title: "Diagnostics", action: nil, keyEquivalent: "")
-        let diagnosticsMenu = NSMenu()
-        let rev = NSMenuItem(title: "Open stats file", action: #selector(revealStats), keyEquivalent: "")
-        rev.target = self; diagnosticsMenu.addItem(rev)
-        let diag = NSMenuItem(title: "Open diagnostic log", action: #selector(revealDiagnosticLog), keyEquivalent: "")
-        diag.target = self; diagnosticsMenu.addItem(diag)
-        diagnostics.submenu = diagnosticsMenu; menu.addItem(diagnostics)
-        let options = NSMenuItem(title: "Options", action: nil, keyEquivalent: "")
-        let optionsMenu = NSMenu()
-        let showRates = NSMenuItem(title: "Show throughput in menu bar", action: #selector(toggleThroughput(_:)),
-                                   keyEquivalent: "")
-        showRates.target = self; showRates.state = showThroughput ? .on : .off; optionsMenu.addItem(showRates)
-        let about = NSMenuItem(title: "About Beacon", action: #selector(showAbout), keyEquivalent: "")
-        about.target = self; optionsMenu.addItem(about)
-        options.submenu = optionsMenu; menu.addItem(options)
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Beacon", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        item.menu = menu
+        item.menu = makeMenu()
 
         let lm = CLLocationManager()
         lm.delegate = self
@@ -165,15 +181,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         let counters = readCounters(); let now = BandwidthClock.now()
         bandwidth = BandwidthTracker(counters: counters, at: now); probeStats = ProbeStatsWindow(at: now)
         idQ.async { [weak self] in self?.refreshIdentity() }
-        let t = Timer(timeInterval: BandwidthTracker.sampleInterval, repeats: true) { [weak self] _ in self?.tick() }
-        // Rates use the measured interval between samples, so the tick may share a wake with others.
-        t.tolerance = BandwidthTracker.sampleInterval / 10
-        RunLoop.main.add(t, forMode: .common)
-        liveProbes.receive = { [weak self] epoch, event in self?.receiveProbe(epoch: epoch, event: event) }
-        // Common modes: keep firing while the menu is open.
-        addTimer(Configuration.monitoring.identityInterval) { [weak self] in self?.idQ.async { self?.refreshIdentity() } }
-        addTimer(Configuration.logging.statsInterval) { [weak self] in self?.flushLog() }
-        addTimer(Configuration.logging.heartbeatInterval) { [weak self] in self?.heartbeat() }
+        startClock()
         observeSleepAndWake()
         startPathMonitor()
         watchdog.start()
@@ -181,15 +189,60 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         heartbeat()
     }
 
-    func addTimer(_ interval: TimeInterval, _ fire: @escaping () -> Void) {
-        let t = Timer(timeInterval: interval, repeats: true) { _ in fire() }
-        t.tolerance = min(1, interval / 10)
-        RunLoop.main.add(t, forMode: .common)
+    /// Starts everything that repeats or reports by itself.
+    private func startClock() {
+        napGuard = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                         reason: "Monitoring the network")
+        let power = PowerMonitor()
+        power.changed = { [weak self] _ in self?.updateLevel() }
+        self.power = power
+        liveProbes.receive = { [weak self] epoch, event in self?.receiveProbe(epoch: epoch, event: event) }
+        liveProbes.troubleChanged = { [weak self] _ in self?.updateLevel() }
+        wifiMonitor.onReading = { [weak self] in self?.receiveWiFi($0) }
+        wifiMonitor.onRoam = { [weak self] roam in
+            guard let self else { return }
+            self.keep(self.watch.add(roam))
+        }
+        isRunning = true
+        wifiMonitor.start()
+        updateLevel()
+        clock.start { [weak self] jobs in self?.wake(jobs) }
+    }
+
+    /// One wake of the clock. `jobs` are those that are due.
+    private func wake(_ jobs: Set<WakeJob>) {
+        let now = BandwidthClock.now()
+        if jobs.contains(.wifi) { wifiMonitor.poll() }
+        // At every wake: router trials and the HTTPS fallback have their own times.
+        pollProbes(at: now)
+        guard jobs.contains(.tick) else { return }
+        if identityJob.isDue(at: now) { idQ.async { [weak self] in self?.refreshIdentity() } }
+        if statsJob.isDue(at: now) { flushLog(at: now) }
+        if heartbeatJob.isDue(at: now) { heartbeat() }
+        tick(at: now)
+    }
+
+    /// Call this whenever something changed that decides how much work the app may do.
+    func updateLevel() {
+        clock.change(to: .current(menuOpen: menuIsOpen, trouble: liveProbes.trouble, onBattery: power?.onBattery ?? false))
+        health.probeInterval = clock.intervals.probe
+        localHealth.probeInterval = clock.intervals.probe
+        appBandwidthMonitor.setSampling(clock.intervals.sampleApps)
+    }
+
+    /// Also call this after `bumpEpoch`, so that a new start does not wait for the next wake.
+    func pollProbes(at now: TimeInterval = BandwidthClock.now()) {
+        guard isRunning, hasResolvedIdentity else { return }
+        liveProbes.poll(identity: identity, epoch: snapshotProbeContext().epoch, paused: speedTestRunning,
+                        interval: clock.intervals.probe, now: now)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         appBandwidthMonitor.stop()
+        wifiMonitor.stop()
         pathMonitor?.cancel()
+        keep(watch.finish())
+        history?.flush()
         // Finish queued writes or an in-progress compaction before the process exits.
         statsQ.sync {}
         let defaults = UserDefaults.standard
@@ -228,7 +281,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             + " fds=\(ResourceUsage.openFileDescriptors().map(String.init) ?? "?")"
             + " threads=\(ResourceUsage.threadCount().map(String.init) ?? "?") footprint=\(mb)MB"
             + " last_probe=\(sinceCycle) ago\(cpuText) \(Diagnostics.shared.summary)"
-            + " network=\(identity.network ?? "-") type=\(identity.type)")
+            + " network=\(identity.network ?? "-") type=\(identity.type) level=\(clock.level.rawValue)")
         // The probe loop has no unbounded waits, so a long silence while awake means a bug.
         let quiet = now - max(lastCycleAt ?? launchedAt, lastWakeAt)
         if quiet > Configuration.logging.probeQuietWarning {
@@ -238,8 +291,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
 
     func observeSleepAndWake() {
         let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             DiagLog.shared.info("power", "sleep")
+            guard let self else { return }
+            self.keep(self.watch.sleep())
+            self.statsQ.async { [history = self.history] in history?.flush() }
         }
         center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -248,7 +304,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             self.reconnects.wake()
             RouteCache.shared.invalidate()
             // Wi-Fi takes a few seconds to rejoin; that is not loss on the network we measure.
+            self.watch.wake()
             self.restartHealth(reason: "wake")
+            // The timer stood still during the sleep.
+            self.clock.resync()
+            self.wifiMonitor.poll()
+            self.pollProbes()
+            self.refresh()
             self.idQ.async { [weak self] in self?.refreshIdentity() }
         }
     }
@@ -282,6 +344,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
                 self.bumpEpoch()
                 self.health.settle()
                 self.localHealth.settle()
+                self.pollProbes()
                 self.idQ.async { [weak self] in self?.refreshIdentity() }
             }
         }
@@ -294,6 +357,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         DiagLog.shared.info("network", "location access: \(Self.describe(manager.authorizationStatus))")
         RouteCache.shared.invalidate()
         idQ.async { [weak self] in self?.refreshIdentity() }
+        wifiMonitor.poll()
+        askForAlertPermission()
     }
 
     static func describe(_ status: CLAuthorizationStatus) -> String {
@@ -310,7 +375,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         identityLock.lock(); probeEpoch &+= 1; identityLock.unlock()
     }
 
-    /// Drop history and in-flight cycles, then wait for the network to answer again.
+    /// Drop measurements and in-flight cycles, then wait for the network to answer again.
     func restartHealth(reason: String) {
         bumpEpoch()
         health.reset(); healthDisplay.reset()
@@ -318,22 +383,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         localHealth.reset(); localHealthDisplay.reset(); localHealth.settle()
         health.settle()
         lastInternetChecks = nil; lastCaptive = nil
-        updateTitle()
+        reports = (nil, nil)
     }
 
     /// Publishes the smoothed score and logs every visible change.
-    @discardableResult
-    func publishHealth() -> Bool {
-        let localChanged = localHealthDisplay.publish()
+    private func publishHealth() {
         // The score and access flags are what the user sees change; loss, jitter and latency
         // move with every report and go to the summary.
-        if localChanged, let h = localHealthDisplay.shown {
+        if localHealthDisplay.publish(), let h = localHealthDisplay.shown {
             let title = localHealth.menuTitle(router: identity.localRouter?.address, report: h)
             ProbeLog.shared.record("local-health", key: "local-health",
                                    state: "\(Self.healthBand(h.score)) \(localHealth.method.rawValue)", detail: title, title)
         }
-        guard healthDisplay.publish() else { return localChanged }
-        if let h = healthDisplay.shown {
+        if healthDisplay.publish(), let h = healthDisplay.shown {
             let flags = "outage=\(!h.internetReachable) websites_failing=\(h.websitesFailing) ipv4_unavailable=\(h.ipv4Unavailable) ipv6_reachable=\(h.ipv6Reachable) dns_failing=\(h.dnsFailing)"
             let measures = "loss=\(String(format: "%.3f", h.loss))"
                 + " jitter=\(h.jitterMs.map { String(format: "%.1f", $0) } ?? "-")"
@@ -341,7 +403,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             ProbeLog.shared.record("health", key: "health", state: "\(Self.healthBand(h.score)) \(flags)",
                                    detail: "\(h.score)% \(measures)", "\(h.score)% \(measures) \(flags)")
         }
-        return true
     }
 
     /// Scores wander by a point or two on a healthy link. The log treats a score as changed
@@ -403,11 +464,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             startAppBandwidth()
             speedActionItem?.isEnabled = true
             DiagLog.shared.info("network", "initial identity iface=\(new.iface ?? "-") type=\(new.type) router=\(new.router ?? "-")")
-            updateTitle()
+            keep(watch.networkChanged(to: new, at: Date()))
+            pollProbes()
+            refresh()
             return
         }
         let changed = !new.sameNetwork(as: identity)
-        if !changed, new.network != identity.network || new.bssid != identity.bssid {
+        // A roam is logged by the Wi-Fi monitor.
+        if !changed, identity.isUnnamedWiFi, !new.isUnnamedWiFi {
             DiagLog.shared.info("network", "same link now identified as network=\(new.network ?? "-") bssid=\(new.bssid ?? "-")")
         }
         if changed {
@@ -416,7 +480,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
                 + " rssi=\(new.rssi.map(String.init) ?? "-") channel=\(new.channel.map(String.init) ?? "-")")
             let counters = readCounters(); let now = BandwidthClock.now()
             flushLog(at: now)
-            peakItem?.content = .row(.peak, value: "—")
             bandwidth.resetConnection(counters: counters, at: now)
             resetAppBandwidth(at: now)
             recentLats = []
@@ -424,7 +487,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             restartHealth(reason: "network change")
         }
         setIdentity(new)
-        if changed { updateTitle() }
+        guard changed else { return }
+        keep(watch.networkChanged(to: new, at: Date()))
+        pollProbes()
+        refresh()
     }
 
     func startAppBandwidth() {
@@ -438,126 +504,121 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
 
     func noteLatency(_ ms: Double, src: String?) {
         guard let ms = finiteNonNeg(ms) else { return }
-        lastLatMs = ms; lastLatAt = Date()
+        lastLatMs = ms; lastLatAt = BandwidthClock.now()
         pushLatency(ms, src: src, into: &recentLats, source: &lastLatSrc, limit: Configuration.monitoring.displayLatencyReadings)
         probeStats.recordLatency(ms, source: src)
     }
 
     func tick(counters: Counters? = readCounters(), at: TimeInterval = BandwidthClock.now()) {
-        updateSpeedTestRow(at: at)
         guard hasResolvedIdentity else { return }
-        speedActionItem?.title = speedActionTitle()
-        speedActionItem?.toolTip = speedBudgetDescription()
-        liveProbes.poll(identity: identity, epoch: snapshotProbeContext().epoch, paused: speedTestRunning, now: at)
-        topAppsItem?.content = appBandwidthDisplay.readout(at: at)
-        updateTitle() // Expire recent trouble and the five-minute reconnect count even while idle.
-        switch bandwidth.record(counters, at: at) {
-        case .gap(let endedAt):
+        if case .gap(let endedAt) = bandwidth.record(counters, at: at, interval: clock.intervals.tick) {
             resetAppBandwidth(at: at)
             flushLog(at: endedAt, resetAt: at)
-            updateTitle()
-            return
-        case .ignored:
-            return
-        case .displayUpdated, .unavailable:
-            updateTitle()
-        case .sampled:
-            break
         }
-        // Age-based weights change even between probe completions.
-        healthDisplay.add(health.report(now: at))
-        localHealthDisplay.add(localHealth.report(now: at))
-        if publishHealth() { updateTitle() }
-        peakItem?.content = .row(.peak, value: "\(fmtRate(bandwidth.peak.down))↓ / \(fmtRate(bandwidth.peak.up))↑")
+        showTopApps(at: at)
+        refresh(at: at)
+    }
+
+    /// Calculates the reports once and gives the same values to the history, the alerts, the menu
+    /// bar and the menu. Probe results only wait for the next tick. That comes at once when they are
+    /// a sign of trouble, because the level changes then.
+    func refresh(at now: TimeInterval = BandwidthClock.now()) {
+        guard hasResolvedIdentity else { return updateTitle() }
+        reports = (health.report(now: now), localHealth.report(now: now))
+        healthDisplay.add(reports.internet)
+        localHealthDisplay.add(reports.router)
+        publishHealth()
+        keep(watch.update(identity: identity, internet: reports.internet, router: reports.router, loginPage: lastCaptive,
+                          allowed: alertSettings.allowed, at: Date()))
+        logDiagnosis()
+        updateTitle()
+    }
+
+    /// Stores, logs or sends what the watch found.
+    func keep(_ output: ConnectionWatch.Output) {
+        for point in output.points { history?.record(point) }
+        for event in output.events {
+            history?.record(event)
+            switch event {
+            case .outageStarted(let at, let location):
+                DiagLog.shared.warn("outage", "started at \(at.formatted(.iso8601)) location=\(location.rawValue)")
+            case .outageEnded(let at):
+                DiagLog.shared.info("outage", "ended at \(at.formatted(.iso8601))")
+            case .roam(let roam):
+                func end(_ bssid: String, _ rssi: Int?, _ channel: Int?) -> String {
+                    "\(bssid) rssi=\(rssi.map(String.init) ?? "-") channel=\(channel.map(String.init) ?? "-")"
+                }
+                DiagLog.shared.info("wifi", "roam network=\(roam.ssid) from \(end(roam.fromBSSID, roam.rssiBefore, roam.fromChannel))"
+                    + " to \(end(roam.toBSSID, roam.rssiAfter, roam.toChannel))")
+            case .networkChanged: break   // `applyIdentity` has logged the whole identity.
+            }
+        }
+        for alert in output.alerts { notifier?.send(alert) }
+    }
+
+    /// The numbers in the evidence change all the time, so they alone are no change.
+    private func logDiagnosis() {
+        guard let found = watch.diagnosis,
+              found.location != loggedDiagnosis?.location || found.summary != loggedDiagnosis?.summary else { return }
+        loggedDiagnosis = found
+        DiagLog.shared.info("diagnosis", ([found.location.rawValue, found.summary] + found.evidence).joined(separator: " | "))
+    }
+
+    /// The switch of the radio is not a matter of the next tick.
+    private func receiveWiFi(_ reading: WiFiReading) {
+        let isNewState = reading.state != wifiState
+        wifiState = reading.state
+        keep(watch.add(reading))
+        if isNewState { refresh() } else if menuIsOpen { updateRows() }
     }
 
     func showAppBandwidth(_ snapshot: AppBandwidthSnapshot?, at: TimeInterval = BandwidthClock.now()) {
         appBandwidthDisplay.record(snapshot, at: at)
         connectionDisplay.record(snapshot?.connections, at: at)
-        topAppsItem?.content = appBandwidthDisplay.readout(at: at)
+        showTopApps(at: at)
     }
 
     func resetAppBandwidth(at: TimeInterval = BandwidthClock.now()) {
         appBandwidthMonitor.reset()
         appBandwidthDisplay.restart(at: at)
         connectionDisplay = ConnectionDisplay()
-        topAppsItem?.content = appBandwidthDisplay.readout(at: at)
+        showTopApps(at: at)
     }
 
+    /// Draws the menu bar item, and the menu while it is open.
     func updateTitle() {
         guard hasResolvedIdentity else {
             statusRenderer?.render(lat: "…", health: StatusBarRenderer.calibratingText,
                                    down: "0B", up: "0B", showThroughput: false, calibrating: true)
-            healthItem?.content = .health(.health, status: "identifying network…")
-            localHealthItem?.content = .health(.local, status: "identifying network…")
-            rateItem?.content = .row(.traffic, value: "waiting for network…")
-            topAppsItem?.content = .row(.topApps, value: "waiting for network…")
+            if menuIsOpen { updateRows() }
             return
         }
         let lat: String
-        let displayedLatency: Double?
-        let report = health.report() == nil ? nil : healthDisplay.shown
+        let report = shownHealth
         var calibrating = false
-        if let at = lastLatAt, Date().timeIntervalSince(at) <= Configuration.monitoring.latencyStaleAfter,
-           let m = finiteNonNeg(median(recentLats) ?? lastLatMs ?? .nan) {
-            displayedLatency = m
-            let n = Int(m.rounded())
+        if let latency = shownLatency {
+            let n = Int(latency.rounded())
             // ~ marks a non-ICMP approximation (HTTP trace)
             lat = lastLatSrc == LatencySource.icmp.rawValue ? "\(n)ms" : "~\(n)ms"
             calibrating = report == nil
-        } else { lat = "✕"; displayedLatency = nil }
+        } else { lat = "✕" }
         let recent = recentTrouble.labels()
         let baseHealth = report.map { "\($0.score)%" } ?? (calibrating ? StatusBarRenderer.calibratingText : "")
         let hasWarning = !recent.isEmpty || report?.ipv4Unavailable == true
         let healthText = hasWarning ? "\(baseHealth) ⚠" : baseHealth
-        let reconnectCount = reconnects.count()
-        reconnectsItem?.isHidden = reconnectCount < Configuration.monitoring.reconnectWarningCount
-        let reconnectMinutes = String(format: "%g", Configuration.monitoring.reconnectWindow / 60)
-        reconnectsItem?.content = .message("\(reconnectCount) reconnects in past \(reconnectMinutes) mins")
         statusRenderer?.render(lat: lat, health: healthText,
                                down: fmtRate(bandwidth.display.down), up: fmtRate(bandwidth.display.up),
                                showThroughput: showThroughput, calibrating: calibrating, hasWarning: hasWarning)
-        // Share the live five-round median with the menu bar, without health-report smoothing.
-        var displayedReport = report
-        displayedReport?.latencyMs = displayedLatency
-        displayedReport?.latencySources = displayedLatency == nil ? []
-            : (lastLatSrc == LatencySource.icmp.rawValue ? [.icmp] : [.http])
-        healthItem?.content = healthMenuReadout(displayedReport)
-        localHealthItem?.content = localHealth.menuReadout(router: identity.localRouter?.address,
-            report: localHealth.report() == nil ? nil : localHealthDisplay.shown)
-        localHealthItem?.toolTip = identity.localRouter.map { "Router: \($0.address) on \($0.interface). Same scoring thresholds as internet health." }
-        rateItem?.content = .row(.traffic, value: "\(fmtRate(bandwidth.display.down))↓ / \(fmtRate(bandwidth.display.up))↑")
+        if menuIsOpen { updateRows() }
     }
 
-    @objc func toggleThroughput(_ sender: NSMenuItem) {
-        showThroughput.toggle()
-        UserDefaults.standard.set(showThroughput, forKey: Self.showThroughputKey)
-        sender.state = showThroughput ? .on : .off
-        updateTitle()
-    }
+    /// The smoothed score, but only while there are measurements for one.
+    var shownHealth: HealthReport? { reports.internet == nil ? nil : healthDisplay.shown }
 
-    func healthMenuReadout(_ report: HealthReport?) -> MenuReadout {
-        guard let h = report else { return .health(.health) }
-        if h.dnsFailing, h.ipv4Unavailable || !h.internetReachable {
-            return .health(.health, score: h.score, parts: ["⚠ DNS not resolving names; pings still answer"])
-        }
-        if h.ipv4Unavailable {
-            return .health(.health, score: h.score, parts: [h.ipv6Reachable
-                ? "⚠ IPv4 unavailable; IPv6 is working"
-                : "⚠ IPv4 internet unavailable"])
-        }
-        if !h.internetReachable {
-            return .health(.health, score: 0, parts: ["internet sites unreachable"])
-        }
-        var parts: [String] = []
-        let sources = [LatencySource.icmp, .http].filter { h.latencySources.contains($0) }
-            .map { $0 == .icmp ? "ICMP" : "HTTPS" }
-        if !sources.isEmpty { parts.append(sources.joined(separator: "/")) }
-        parts.append(String(format: "loss %.0f%%", h.loss * 100))
-        if let j = h.jitterMs { parts.append(String(format: "jitter %.0fms", j)) }
-        if let l = h.latencyMs { parts.append(String(format: "latency %.0fms", l)) }
-        if h.websitesFailing { parts.append(h.dnsFailing ? "DNS lookups failed, rechecking" : "websites failed, rechecking") }
-        return .health(.health, score: h.score, parts: parts)
+    /// The median of the last rounds, or nil when they are too old.
+    var shownLatency: Double? {
+        guard let at = lastLatAt, BandwidthClock.now() - at <= Configuration.monitoring.latencyStaleAfter else { return nil }
+        return finiteNonNeg(median(recentLats) ?? lastLatMs ?? .nan)
     }
 
     private func selectWANFamily(_ family: IPVersion) {
@@ -573,7 +634,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         guard epoch == snapshotProbeContext().epoch, !speedTestRunning else {
             Diagnostics.shared.count(.discardedCycles); return
         }
-        let now = HealthTracker.now()
+        let now = HealthTracker.now(), date = Date(), interval = clock.intervals.probe
         lastCycleAt = now
         switch event {
         case .wanFamily(let family):
@@ -582,9 +643,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             selectWANFamily(family)
             let verdict = LiveProbes.verdict(outcome, gatewayMs: gatewayMs)
             let recorded = health.recordTarget(slot: slot, verdict: verdict, started: started, at: now)
-            recentTrouble.record(verdict, target: "wan-\(slot)", label: "network", at: now)
+            recentTrouble.record(verdict, target: "wan-\(slot)", label: "network", at: now, interval: interval)
+            keep(watch.ping("\(family.rawValue)-\(slot)", verdict, started: date.addingTimeInterval(started - now), at: date))
             if case .wan(let ms) = verdict {
-                lastLatMs = ms; lastLatAt = Date(); lastLatSrc = LatencySource.icmp.rawValue
+                lastLatMs = ms; lastLatAt = now; lastLatSrc = LatencySource.icmp.rawValue
                 recentLats = health.latencyReadings(now: now)
             }
             probeStats.recordWAN(verdict)
@@ -602,7 +664,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         case .router(let result):
             if localHealth.method != result.method { localHealthDisplay.reset() }
             localHealth.record(result.outcome, method: result.method)
-            localHealthDisplay.add(localHealth.report())
             let verdict: Latency.EchoVerdict
             switch result.outcome {
             case .reply(let r):
@@ -610,7 +671,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             case .lost: verdict = .noReply
             case .unmeasured: verdict = .unmeasured
             }
-            recentTrouble.record(verdict, target: "router-\(result.method.rawValue)", label: "router", at: now)
+            recentTrouble.record(verdict, target: "router-\(result.method.rawValue)", label: "router", at: now, interval: interval)
             var state = "lost", replyMs: Double?
             switch verdict {
             case .wan(let ms): state = "reply"; replyMs = ms
@@ -621,6 +682,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
                                    "router \(result.method.rawValue) \(verdict)")
         case .websites(let checks):
             health.recordIPWeb(checks)
+            let started = liveProbes.websitesStarted ?? now
+            keep(watch.websites(checks, started: date.addingTimeInterval(started - now), at: date))
             if !checks.combined.isEmpty {
                 lastInternetChecks = checks.combined
                 if !checks.combined.values.contains(true) { recentTrouble.websitesFailed(at: now) }
@@ -635,18 +698,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         case .fallback(let family, let ms):
             selectWANFamily(family)
             health.recordFallback(ms)
+            keep(watch.fallback(ms, at: date))
             // A fallback that overlapped an ICMP recovery must not replace newer ping latency.
             let freshPing = lastLatSrc == LatencySource.icmp.rawValue
-                && lastLatAt.map { Date().timeIntervalSince($0) < Configuration.monitoring.wanFreshFor } == true
+                && lastLatAt.map { now - $0 < Configuration.monitoring.wanFreshFor } == true
             if !freshPing {
                 if let ms { noteLatency(ms, src: LatencySource.http.rawValue) }
-                recentTrouble.record(ms.map { .wan($0) } ?? .noReply, target: "http", label: "network", at: now)
+                recentTrouble.record(ms.map { .wan($0) } ?? .noReply, target: "http", label: "network", at: now, interval: interval)
             }
             ProbeLog.shared.notable("probe", "fallback \(ms.map(String.init(describing:)) ?? "failed")")
         }
-        healthDisplay.add(health.report())
-        publishHealth()
-        updateTitle()
     }
 
     func flushLog(at: TimeInterval = BandwidthClock.now(), resetAt: TimeInterval? = nil) {
@@ -674,132 +735,5 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         obj.merge(diagnostics.json) { _, new in new }
         obj["connections"] = connectionDisplay.fresh(at: snapshotAt)?.json as Any? ?? NSNull()
         if let line = jsonLine(obj) { appendStatsLine(line) }
-    }
-
-    @objc func revealDiagnosticLog() {
-        let log = DiagLog.shared
-        log.info("app", "diagnostic log revealed")
-        log.flush()
-        let url = log.fileURL
-        if FileManager.default.fileExists(atPath: url.path) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } else {
-            NSWorkspace.shared.open(url.deletingLastPathComponent())
-        }
-    }
-
-    @objc func revealStats() {
-        let url = statsURL
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try? Data().write(to: url)
-        }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
-
-    @objc func showAbout(_ sender: Any?) {
-        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.alignment = .center
-        let credits = NSAttributedString(string: "Based on NetMenu by Nikita Sokolsky (MIT License)", attributes: [
-            .link: URL(string: "https://github.com/SokolskyNikita/mac-net-monitor-toolbar")!,
-            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
-            .paragraphStyle: paragraphStyle
-        ])
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Beacon",
-            .applicationVersion: short,
-            .version: build,
-            .credits: credits
-        ])
-    }
-
-    func updateSpeedTestRow(at now: TimeInterval = BandwidthClock.now()) {
-        speedItem?.isHidden = !speedTestRunning && !(speedResultExpiresAt.map { now < $0 } ?? false)
-    }
-
-    func speedActionTitle() -> String {
-        if speedTestRunning { return "Cancel speed test" }
-        if Date() < speedTestCooldownUntil {
-            return "Wait \(Int(ceil(speedTestCooldownUntil.timeIntervalSinceNow)))s before retesting"
-        }
-        return pathIsLowData ? "Run speed test (Low Data Mode)" : "Run speed test"
-    }
-
-    func speedBudgetDescription() -> String {
-        if pathIsLowData { return "Uses up to \(SpeedTestConfig.lowDataBudget / 1_000_000) MB in Low Data Mode." }
-        return "Uses \(SpeedTestConfig.standardBudget / 1_000_000) MB, up to \(SpeedTestConfig.fastLinkBudget / 1_000_000) MB on fast links."
-    }
-
-    @objc func runSpeedTest() {
-        guard hasResolvedIdentity else { return }
-        if speedTestRunning {
-            speedControl?.cancel()
-            speedItem?.content = .detail(.result, "Cancelling…")
-            return
-        }
-        let now = Date()
-        if now < speedTestCooldownUntil {
-            speedActionItem?.title = speedActionTitle()
-            return
-        }
-        let lowData = pathIsLowData
-        let config = lowData ? SpeedTestConfig.lowData : SpeedTestConfig.standard
-        let control = SpeedTestControl()
-        speedControl = control
-        speedTestRunning = true
-        speedResultExpiresAt = nil
-        updateSpeedTestRow()
-        bumpEpoch()
-        speedActionItem?.title = speedActionTitle()
-        speedItem?.content = .detail(.result, "Measuring latency…")
-        let testIdentity = identity
-        identityLock.lock(); let testPath = pathGeneration; identityLock.unlock()
-        // Path changes are seen at once; identity changes (a new SSID or router) a poll later.
-        let isCurrentNetwork: () -> Bool = { [weak self] in
-            guard let self else { return false }
-            self.identityLock.lock(); let path = self.pathGeneration; self.identityLock.unlock()
-            return path == testPath && self.snapshotIdentity().sameNetwork(as: testIdentity)
-        }
-        DiagLog.shared.info("speedtest", "start budget=\(config.budgetBytes)B lowData=\(lowData) network=\(testIdentity.network ?? "-")")
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
-            let measured = SpeedTest.run(config: config, lowData: lowData,
-                                       makeTransport: { URLSessionSpeedTransport() }, control: control,
-                                       isCurrentNetwork: isCurrentNetwork,
-                                       progress: { p in
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.speedControl === control, !control.isCancelled else { return }
-                    switch p {
-                    case .latency: self.speedItem?.content = .detail(.result, "Measuring latency…")
-                    case .transfer(let direction, let mbps):
-                        let rate = mbps.map { $0 < 10 ? String(format: " %.1f Mbps", $0) : String(format: " %.0f Mbps", $0) } ?? ""
-                        self.speedItem?.content = .detail(.result, "Testing \(direction.rawValue)…\(rate)")
-                    }
-                }
-            })
-            var result = measured
-            if !isCurrentNetwork() { result.networkChanged = true }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if !self.identity.sameNetwork(as: testIdentity) { result.networkChanged = true }
-                self.speedTestRunning = false
-                self.speedControl = nil
-                // Cycles that overlapped the test measured our own traffic.
-                self.bumpEpoch()
-                self.speedActionItem?.title = self.speedActionTitle()
-                let status = result.status
-                self.speedTestCooldownUntil = Date().addingTimeInterval(
-                    status == .ok ? config.cooldown : status == .cancelled ? 0 : config.failureCooldown)
-                self.speedItem?.content = result.menuReadout
-                self.speedResultExpiresAt = BandwidthClock.now() + config.resultLifetime
-                self.updateSpeedTestRow()
-                self.speedActionItem?.title = self.speedActionTitle()
-                DiagLog.shared.info("speedtest", "\(status.rawValue) \(result.title) | \(result.detail)")
-                let obj = SpeedTestStatsSnapshot(result: result, identity: testIdentity).json
-                if let line = jsonLine(obj) { self.appendStatsLine(line) }
-            }
-        }
     }
 }
