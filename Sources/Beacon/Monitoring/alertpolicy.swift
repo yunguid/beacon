@@ -290,7 +290,9 @@ struct AlertPolicy {
         let step = max(0, date.timeIntervalSince(last ?? date))
         last = date
         now += step
-        drops.removeAll { now - $0 >= config.dropWindow }
+        // Copies, because the closures must not read `self` while a part of it changes.
+        let now = now, dropWindow = config.dropWindow
+        drops.removeAll { now - $0 >= dropWindow }
         sent.removeAll { now - $0 >= 3600 }
         if drops.isEmpty { unstable.handled = false }
         guard step > config.longestGap else { return step }
