@@ -304,6 +304,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             RouteCache.shared.invalidate()
             // Wi-Fi takes a few seconds to rejoin; that is not loss on the network we measure.
             self.watch.wake()
+            // Before the refresh below, or the alerts take this wake for a lost connection.
             self.restartHealth(reason: "wake")
             // The timer stood still during the sleep.
             self.clock.resync()
