@@ -58,6 +58,19 @@ import Testing
         }
     }
 
+    @Test func aValueStandsOnTheSameLineAsItsHeading() throws {
+        let rows: [MenuReadout] = [.health(.health, score: 100, parts: ["loss 0%"]), .health(.local),
+                                  .wifi(WiFiReading(at: Date(), state: .off)), .row(.traffic, value: "3K↓ / 409B↑"),
+                                  .row(.topApps, value: "Example")]
+        for row in rows {
+            let item = MenuReadoutItem(readout: row)
+            let view = try #require(item.view)
+            view.layoutSubtreeIfNeeded()
+            let baselines = view.subviews.prefix(2).map { $0.frame.minY + $0.firstBaselineOffsetFromTop }
+            #expect(baselines.count == 2 && abs(baselines[0] - baselines[1]) <= 1, "\(row.heading): \(baselines)")
+        }
+    }
+
     @Test func layoutAndFontsDependOnKindEvenWhenLabelsAreRenamed() throws {
         for kind in [MenuReadoutKind.topApps, .connectionApps, .connections, .traffic] {
             var row = MenuReadout.row(kind, value: "A long app or connection description")

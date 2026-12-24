@@ -231,7 +231,8 @@ final class MenuReadoutView: NSView {
             // "Not connected" is wider than a score.
             let valueWidth: CGFloat = kind == .wifi ? 120 : 65
             heading.frame = NSRect(x: inset, y: 3, width: contentWidth - valueWidth - 5, height: 20)
-            value.frame = NSRect(x: bounds.width - inset - valueWidth, y: 0, width: valueWidth, height: 24)
+            // One point lower, because the font is one point smaller. Both texts then stand on one line.
+            value.frame = NSRect(x: bounds.width - inset - valueWidth, y: 4, width: valueWidth, height: 20)
             detail.frame = NSRect(x: inset, y: 24, width: contentWidth, height: bounds.height - 28)
         } else if kind == .diagnosis {
             let summaryHeight = textHeight(value, width: contentWidth)
