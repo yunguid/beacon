@@ -48,16 +48,17 @@ struct LocalHealthTracker {
 
     /// Slower probing must not make one lost reply weigh more; see `ProbeAge`.
     private func ages(now: TimeInterval) -> [TimeInterval] {
-        ProbeAge.ages(of: samples.map { .init(at: $0.health.at, interval: $0.interval, failed: $0.health.ms == nil) },
+        ProbeAge.ages(of: samples.map { .init(at: $0.health.at, interval: $0.interval) },
                       now: now, interval: probeInterval)
     }
 
     func report(now: TimeInterval = HealthTracker.now()) -> HealthReport? {
         guard hasAnswered else { return nil }
-        let current = zip(samples, ages(now: now)).compactMap { sample, age -> Sample? in
+        let current = zip(samples.indices, ages(now: now)).compactMap { index, age -> Sample? in
             guard age <= config.window, age >= -1 else { return nil }
-            var sample = sample
+            var sample = samples[index]
             sample.health.at = now - age
+            if index > 0 { sample.health.jitterShare = ProbeAge.jitterShare(after: max(samples[index - 1].interval, sample.interval)) }
             return sample
         }
         guard var report = Health.evaluate(current.map(\.health), now: now, config: config) else { return nil }

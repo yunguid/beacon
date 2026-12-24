@@ -2,6 +2,18 @@ import Foundation
 import Testing
 @testable import Beacon
 
+/// The app must say how far apart its probes are. Most tests run at full speed.
+extension LiveProbes {
+    func poll(identity: Identity, epoch: Int, paused: Bool, now: TimeInterval = HealthTracker.now()) {
+        poll(identity: identity, epoch: epoch, paused: paused, interval: Configuration.monitoring.probeInterval, now: now)
+    }
+}
+extension RecentTrouble {
+    mutating func record(_ verdict: Latency.EchoVerdict, target: String, label: String, at now: TimeInterval) {
+        record(verdict, target: target, label: label, at: now, interval: Configuration.monitoring.probeInterval)
+    }
+}
+
 @Suite struct LiveMonitoringTests {
     @Test @MainActor func routerTransportReceivesContextAndDoesNotBlockWAN() async throws {
         let gate = DispatchSemaphore(value: 0)

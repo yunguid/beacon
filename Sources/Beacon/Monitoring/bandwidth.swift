@@ -231,8 +231,7 @@ struct BandwidthTracker {
     }
 
     /// `interval` is the current time between ticks.
-    mutating func record(_ counters: Counters?, at: TimeInterval,
-                         interval: TimeInterval = BandwidthTracker.sampleInterval) -> Update {
+    mutating func record(_ counters: Counters?, at: TimeInterval, interval: TimeInterval) -> Update {
         guard at.isFinite else { return .ignored }
         plannedInterval = max(plannedInterval, interval)
         // A failed read is not zero traffic. Keep the last good baseline so the next

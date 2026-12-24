@@ -9,7 +9,8 @@
 //
 // Loss and jitter use weighted means; RTT uses a weighted median. All use a 15-second
 // exponential half-life within a 60-second window. Jitter compares consecutive replies
-// to the same target, without trimming spikes or scaling by baseline latency.
+// to the same target, without trimming spikes or scaling by baseline latency. After a longer
+// wait than three seconds a change counts for less, see `ProbeAge.jitterShare`.
 // Unmeasured probes and statistically abnormal targets remain excluded from loss.
 // Display scores are averaged over 10 seconds. Confirmed website outages immediately
 // force zero, bypassing calibration and smoothing. Wake/network settling is unchanged.
@@ -26,6 +27,8 @@ struct HealthSample {
     var internet: InternetStatus
     /// This cycle alone confirms failed website checks (see `WanProbe.corroboratesOutage`).
     var corroborated: Bool = false
+    /// The part of a change in delay since the sample before that counts as jitter.
+    var jitterShare = 1.0
 }
 
 extension HealthSample {
@@ -200,15 +203,15 @@ enum Health {
                 var previous: Double?
                 for s in samples where s.targets.indices.contains(slot) {
                     guard case .wan(let ms) = s.targets[slot], ms.isFinite else { continue }
-                    if let previous { deltas.append((abs(ms - previous), recencyWeight(age: now - s.at, config: config))) }
+                    if let previous { deltas.append((abs(ms - previous) * s.jitterShare, recencyWeight(age: now - s.at, config: config))) }
                     previous = ms
                 }
             }
         }
         if deltas.isEmpty {
-            let rtts = samples.compactMap { s in s.ms.map { (ms: $0, source: s.source, at: s.at) } }
+            let rtts = samples.compactMap { s in s.ms.map { (ms: $0, source: s.source, at: s.at, share: s.jitterShare) } }
             for (a, b) in zip(rtts, rtts.dropFirst()) where a.source == b.source {
-                deltas.append((abs(b.ms - a.ms), recencyWeight(age: now - b.at, config: config)))
+                deltas.append((abs(b.ms - a.ms) * b.share, recencyWeight(age: now - b.at, config: config)))
             }
         }
         guard !deltas.isEmpty else { return nil }

@@ -17,6 +17,8 @@ final class ProbeSimulation {
         var pingMs = 20.0
         /// Hosts whose ping is lost now although the others answer.
         var lostHosts: Set<String> = []
+        /// Without this, IPv6 has no route. With it, IPv6 works and IPv4 has none.
+        var onlyIPv6 = false
     }
 
     let network: (TimeInterval) -> Network
@@ -72,7 +74,7 @@ final class ProbeSimulation {
         let config = Configuration.monitoring
         let transport = LiveProbes.Transport(ping: { [unowned self] host, timeoutMs in
             let network = network(now)
-            guard network.pings != .refused else { return .lost }
+            guard network.pings != .refused, network.onlyIPv6 == host.contains(":") else { return .lost }
             guard network.pings == .works, !network.lostHosts.contains(host) else {
                 takes(Double(timeoutMs) / 1000); return .lost
             }
@@ -80,7 +82,7 @@ final class ProbeSimulation {
             return .reply(.init(ms: network.pingMs, hops: 12))
         }, website: { [unowned self] _, family in
             let network = network(now)
-            guard family == .ipv4 else { return .init(outcome: .failed(Latency.noIPv6RouteReason), seconds: 0) }
+            guard family == (network.onlyIPv6 ? .ipv6 : .ipv4) else { return .init(outcome: .failed(Latency.noIPv6RouteReason), seconds: 0) }
             guard network.namesResolve else { return .init(outcome: .failed("unresolved"), seconds: 0, unresolved: true) }
             switch network.websites {
             case .works: takes(0.2); return .init(outcome: .ok, seconds: 0.2)
@@ -95,9 +97,11 @@ final class ProbeSimulation {
             guard network.websites == .silent else { return network.portal }
             takes(config.captiveTimeout)
             return .unknown
-        }, fallback: { [unowned self] _ in
+        }, fallback: { [unowned self] family in
             fallbacks.append(now)
-            switch network(now).https {
+            let network = network(now)
+            guard network.onlyIPv6 == (family == .ipv6) else { return nil }
+            switch network.https {
             case .works: takes(0.1); return 60
             case .refused: return nil
             case .silent: takes(config.httpTimeout); return nil
@@ -352,24 +356,60 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         // Calibration, then one uninterrupted run at full speed.
         #expect(simulation.troubleChanges.map(\.trouble) == [true, false, true, false])
         let started = simulation.troubleChanges[2].at, ended = simulation.troubleChanges[3].at
-        #expect((300...319).contains(started) && (600...640).contains(ended))
+        // It lasts until the outage has left the score as well.
+        #expect((300...319).contains(started) && (655...675).contains(ended))
         #expect(gaps(simulation.websiteRounds.filter { $0 < 600 }, after: started).allSatisfy { $0 < 14 })
         #expect(!simulation.showsOutage)
     }
 
-    @Test func theScoreRecoversAsFastOnBatteryAsOnPower() throws {
+    /// The longest time until the score is back at 90 after an outage of this length. No website check
+    /// may notice a short one beyond the router. The router itself brings full speed sooner, because
+    /// it has less time to answer.
+    @Test(arguments: [(6.0, false), (6.0, true), (120.0, true)])
+    func theScoreRecoversAsFastOnBatteryAsOnPower(length: TimeInterval, atTheRouter: Bool) throws {
         func recovery(onBattery: Bool, activity: ActivityConfig = Configuration.activity) -> TimeInterval {
-            let simulation = ProbeSimulation(onBattery: onBattery, activity: activity) { now in
-                (300..<420).contains(now) ? Outage.packetsVanish.network(true) : Network()
-            }
-            var lastBad: TimeInterval = 0
-            simulation.observe = { if let score = $0.health.report(now: $0.now)?.score, score < 90 { lastBad = $0.now } }
-            simulation.run(until: 900)
-            return lastBad - 420
+            stride(from: 200.0, to: 221, by: 3.5).map { start in
+                let end = start + length
+                let simulation = ProbeSimulation(onBattery: onBattery, activity: activity) { now in
+                    var network = Network()
+                    if (start..<end).contains(now) { network = Outage.packetsVanish.network(true); if atTheRouter { network.router = .silent } }
+                    return network
+                }
+                var lastBad = end
+                simulation.observe = {
+                    guard $0.now > end else { return }
+                    for report in [$0.health.report(now: $0.now), $0.localHealth.report(now: $0.now)] {
+                        if let score = report?.score, score < 90 { lastBad = $0.now }
+                    }
+                }
+                simulation.run(until: end + 90)
+                return lastBad - end
+            }.max()!
         }
         let before = recovery(onBattery: false, activity: original)
         #expect((40...70).contains(before))
         #expect(recovery(onBattery: true) <= before + 12)
+    }
+
+    /// Slow replies ask for full speed for a minute. Their end must ask for it again, or the slow
+    /// replies would stay in the score for three times as long.
+    @Test func theScoreRecoversFromALongSlowPhaseAsFastOnBatteryAsOnPower() {
+        func recovery(onBattery: Bool) -> TimeInterval {
+            stride(from: 320.0, to: 341, by: 3.5).map { end in
+                let simulation = ProbeSimulation(onBattery: onBattery) { now in
+                    var network = Network()
+                    if (200..<end).contains(now) { network.pingMs = 700 }
+                    return network
+                }
+                var lastBad = end
+                simulation.observe = { if $0.now > end, let score = $0.health.report(now: $0.now)?.score, score < 90 { lastBad = $0.now } }
+                simulation.run(until: end + 90)
+                return lastBad - end
+            }.max()!
+        }
+        let power = recovery(onBattery: false)
+        #expect((10...25).contains(power))
+        #expect(recovery(onBattery: true) <= power + 12)
     }
 
     // MARK: - Health at a slower rhythm
@@ -391,22 +431,45 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         let before = lowest(onBattery: false, activity: original)
         let battery = lowest(onBattery: true)
         #expect((70...95).contains(before))
-        #expect(abs(before - battery) <= 8, "\(before)% before, \(battery)% on battery")
+        // It is known after eight seconds. By then two newer rounds have come in on power, and none on battery.
+        #expect(abs(before - battery) <= 12, "\(before)% before, \(battery)% on battery")
+    }
+
+    /// One ping in 25 is lost, never two in the same round. The score must rest on that number at any pace.
+    @Test func steadyLossIsReportedInFullAtEveryInterval() {
+        func reported(onBattery: Bool, activity: ActivityConfig = Configuration.activity) -> Double {
+            let simulation = ProbeSimulation(onBattery: onBattery, activity: activity) { now in
+                var network = Network()
+                let round = Int(now / 3) * 7
+                network.lostHosts = Set(Latency.icmpTargets.enumerated().filter { (round + $0.offset * 5) % 25 == 0 }.map(\.element))
+                return network
+            }
+            var time: TimeInterval = 0, lost = 0.0, last: (at: TimeInterval, loss: Double)?
+            simulation.observe = {
+                guard $0.now > 120 else { return }
+                if let last { time += $0.now - last.at; lost += last.loss * ($0.now - last.at) }
+                last = $0.health.report(now: $0.now).map { [now = $0.now] in (now, $0.loss) }
+            }
+            simulation.run(until: 1500)
+            return lost / time
+        }
+        let before = reported(onBattery: false, activity: original), battery = reported(onBattery: true)
+        // Less than 0.04 even at full speed: a lost ping is only known after eight seconds.
+        #expect((0.025...0.04).contains(before))
+        #expect(abs(battery - before) < 0.2 * before, "\(before) before, \(battery) on battery")
     }
 
     @Test func extraWaitingDoesNotAgeResultsButOtherGapsDo() {
-        func ages(_ times: [TimeInterval], intervals: [TimeInterval], failed: Set<Int> = [], now: TimeInterval) -> [TimeInterval] {
-            ProbeAge.ages(of: times.enumerated().map { .init(at: $1, interval: intervals[$0], failed: failed.contains($0)) },
-                          now: now, interval: intervals.last!, usual: 3)
+        func ages(_ times: [TimeInterval], intervals: [TimeInterval], now: TimeInterval) -> [TimeInterval] {
+            ProbeAge.ages(of: times.enumerated().map { .init(at: $1, interval: intervals[$0]) }, now: now, interval: intervals.last!, usual: 3)
         }
         #expect(ages([0, 3, 6], intervals: [3, 3, 3], now: 7) == [7, 4, 1])
         #expect(ages([0, 10, 20], intervals: [10, 10, 10], now: 21) == [7, 4, 1])
         // The time since the last probe stops counting until the next one is overdue.
         #expect(ages([0, 10, 20], intervals: [10, 10, 10], now: 30) == [9, 6, 3])
         #expect(ages([0, 10, 20], intervals: [10, 10, 10], now: 40) == [19, 16, 13])
-        // A pause, and a failure, count in full.
+        // A pause counts in full.
         #expect(ages([0, 40], intervals: [10, 10], now: 41) == [34, 1])
-        #expect(ages([0, 10, 20], intervals: [10, 10, 10], failed: [1], now: 21) == [7, 11, 1])
         // Slow probing had already spaced the first two results when the pace changed.
         #expect(ages([0, 10, 13], intervals: [10, 3, 3], now: 14) == [7, 4, 1])
         #expect(ages([], intervals: [3], now: 5).isEmpty)
@@ -418,10 +481,15 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         /// Loss in the health report after twenty answers and a failure at one pace, and after one
         /// more wait if there is one.
         func loss(interval: TimeInterval, thenWaiting wait: TimeInterval? = nil) -> Double? {
+            report(interval: interval, thenWaiting: wait) { $0 < 20 ? 20 : nil }?.loss
+        }
+
+        /// The health report after 21 rounds with these delays. nil is a lost ping.
+        func report(interval: TimeInterval, thenWaiting wait: TimeInterval? = nil, delay: (Int) -> Double?) -> HealthReport? {
             var live = LiveHealthTracker(), local = LocalHealthTracker()
             live.probeInterval = interval; local.probeInterval = interval
             for round in 0...20 {
-                let at = Double(round) * interval, ms: Double? = round < 20 ? 20 : nil
+                let at = Double(round) * interval, ms = delay(round)
                 switch self {
                 case .router: local.record(ms.map { .reply(.init(ms: $0, hops: nil)) } ?? .lost, at: at)
                 case .https: live.recordFallback(ms, at: at)
@@ -432,7 +500,7 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
             }
             if let wait { live.probeInterval = wait; local.probeInterval = wait }
             let now = 20 * interval + (wait ?? 0)
-            return self == .router ? local.report(now: now)?.loss : live.transportReport(now: now)?.loss
+            return self == .router ? local.report(now: now) : live.transportReport(now: now)
         }
     }
 
@@ -441,12 +509,65 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         let fast = try #require(source.loss(interval: 3)), slow = try #require(source.loss(interval: 10))
         #expect((0.1...0.2).contains(fast))
         #expect(abs(fast - slow) < 0.001, "\(source): \(fast) and \(slow)")
-        // During a long wait the failure gets older and the answers before it do not.
+        // A long wait changes nothing either: the answers before the failure do not get older with it.
         for interval in [3.0, 10] {
-            #expect(try #require(source.loss(interval: interval, thenWaiting: 10)) < 0.8 * fast, "\(source) after \(interval)")
+            #expect(abs(try #require(source.loss(interval: interval, thenWaiting: 10)) - fast) < 0.005, "\(source) after \(interval)")
         }
     }
     private static let sources = Array(Source.allCases.indices)
+
+    /// Delay that wanders at random moves √(10/3) times as far in ten seconds as in three.
+    @Test(arguments: ProbeRhythmTests.sources) func aChangeOfDelayCountsForLessAfterALongerWait(index: Int) throws {
+        func jitter(_ interval: TimeInterval) -> Double? {
+            Source.allCases[index].report(interval: interval) { $0 % 2 == 0 ? 20 : 120 }?.jitterMs
+        }
+        #expect(abs(try #require(jitter(3)) - 100) < 0.001)
+        #expect(abs(try #require(jitter(10)) - 100 * 0.3.squareRoot()) < 0.001)
+    }
+
+    /// Delay that swings between 20 and 220 ms every half minute moves by 60 ms in three seconds and by
+    /// 170 ms in ten. Traffic of others on the same line does that.
+    @Test func delayThatMovesSlowlyIsNoJitterAtAnyInterval() {
+        for onBattery in [false, true] {
+            let simulation = ProbeSimulation(onBattery: onBattery) { now in
+                var network = Network()
+                network.pingMs = 120 + 100 * sin(2 * .pi * now / 30.39)
+                return network
+            }
+            var lowest = 100, warned = false
+            simulation.observe = {
+                guard $0.now > 120 else { return }
+                lowest = min(lowest, $0.health.report(now: $0.now)?.score ?? 0)
+                warned = warned || $0.warnings.labels(now: $0.now).contains("network jitter")
+            }
+            simulation.run(until: 1500)
+            #expect(lowest >= 95 && !warned, "battery \(onBattery): \(lowest)%")
+        }
+    }
+
+    /// The first change is too slow for a warning on battery, but it brings full speed, and that shows the jitter.
+    @Test func realJitterStillBringsAWarningOnBattery() throws {
+        let simulation = ProbeSimulation(onBattery: true) { now in
+            var network = Network()
+            if now >= 300, Int(now / 3) % 2 == 0 { network.pingMs = 170 }
+            return network
+        }
+        simulation.observe = { if $0.warnings.labels(now: $0.now).contains("network jitter") { $0.stopped = true } }
+        simulation.run(until: 330)
+        #expect(simulation.stopped && simulation.now > 300)
+    }
+
+    @Test func theSameChangeOfDelayIsAWarningOnlyAfterAShortWait() {
+        func warns(_ first: TimeInterval, _ second: TimeInterval) -> Bool {
+            var warnings = RecentTrouble()
+            warnings.record(.wan(20), target: "a", label: "network", at: 0, interval: first)
+            warnings.record(.wan(170), target: "a", label: "network", at: first, interval: second)
+            return warnings.labels(now: first) == ["network jitter"]
+        }
+        #expect(warns(3, 3) && !warns(10, 10))
+        // The pace changed between the two replies, so the wait was planned at the slower one.
+        #expect(!warns(10, 3) && !warns(3, 10))
+    }
 
     @Test func aResetKeepsTheProbeInterval() {
         var live = LiveHealthTracker(), local = LocalHealthTracker()
@@ -550,6 +671,33 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(withoutWarning.isEmpty)
     }
 
+    /// Some networks block only Apple's check page, and some have only IPv6. Both work well.
+    @Test(arguments: [false, true], [false, true]) func aNetworkThatOnlyLacksOneThingIsProbedSlowly(onlyIPv6: Bool, onBattery: Bool) throws {
+        let simulation = ProbeSimulation(onBattery: onBattery) { _ in
+            var network = Network()
+            if onlyIPv6 { network.onlyIPv6 = true } else { network.portal = .portal }
+            return network
+        }
+        var limited: Set<Bool> = []
+        simulation.observe = { if $0.now > 30 { limited.insert($0.health.report(now: $0.now)?.ipv4Unavailable ?? false) } }
+        simulation.run(until: 660)
+        #expect(simulation.troubleChanges.map(\.trouble) == [true, false])
+        #expect(try #require(simulation.troubleChanges.last).at < 90)
+        #expect(simulation.wakes.filter { $0 >= 90 }.count <= 10 * (onBattery ? 12 : 20))
+        // The menu must go on saying that IPv4 does not work.
+        #expect(limited == [onlyIPv6])
+    }
+
+    /// A real login page keeps every website from loading.
+    @Test func aLoginPageIsMeasuredAtFullSpeedForAsLongAsItLasts() throws {
+        let simulation = ProbeSimulation(onBattery: true) { now in
+            (300..<900).contains(now) ? Outage.loginPage.network(true) : Network()
+        }
+        simulation.run(until: 1200)
+        try #require(simulation.troubleChanges.map(\.trouble) == [true, false, true, false])
+        #expect(simulation.troubleChanges[2].at < 325 && simulation.troubleChanges[3].at > 900)
+    }
+
     @Test func lossOnTheWholeLinkStaysTroubleForAsLongAsItLasts() throws {
         // Two of five targets lose every second round, for five minutes.
         let simulation = ProbeSimulation(onBattery: true) { now in
@@ -586,6 +734,25 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         simulation.epoch = 2
         simulation.run(until: 606)
         #expect(simulation.level == .trouble)
+    }
+
+    /// At a slow pace the lost pings would stay in the score for three times as long. No website check
+    /// may have seen a short interruption, but it takes most pings of one round.
+    @Test func anInterruptionIsMeasuredUntilItHasLeftTheScore() {
+        func signs(lost: Int, apart: TimeInterval = 0) -> TroubleSigns {
+            var signs = TroubleSigns()
+            for target in Latency.icmpTargets { signs.answered(target, ms: 20, at: 100) }
+            for (index, target) in Latency.icmpTargets.prefix(lost).enumerated() { signs.failed(target, at: 110 + Double(index) * apart) }
+            return signs
+        }
+        #expect(signs(lost: 3).present(at: 169) && !signs(lost: 3).present(at: 171))
+        #expect(!signs(lost: 2).present(at: 126))
+        // Three lost pings of three rounds are loss, and not an interruption.
+        #expect(!signs(lost: 3, apart: 3).present(at: 132))
+        var websites = TroubleSigns()
+        websites.websites(ipv4: .unreachable, ipv6: .unreachable, at: 100)
+        websites.websites(ipv4: .reachable, ipv6: .unreachable, at: 103)
+        #expect(websites.present(at: 159) && !websites.webAccessInDoubt(at: 104) && !websites.present(at: 161))
     }
 
     @Test func signsNeedATargetThatUsedToAnswer() {
@@ -626,22 +793,51 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(signs.present(at: 4) && !signs.webAccessInDoubt(at: 4))
     }
 
+    @Test func theEndOfALongSlowPhaseCountsOnceInTenMinutes() {
+        var signs = TroubleSigns()
+        /// Slow replies for this long and then a normal one. True if that asks for full speed 20 s later.
+        func ends(from start: TimeInterval, lasting length: TimeInterval) -> Bool {
+            for at in stride(from: start, to: start + length, by: 10) { signs.answered("a", ms: 700, at: at) }
+            signs.answered("a", ms: 20, at: start + length)
+            return signs.present(at: start + length + 20) && !signs.present(at: start + length + 31)
+        }
+        #expect(!ends(from: 0, lasting: 20))
+        #expect(ends(from: 100, lasting: 200))
+        #expect(!ends(from: 400, lasting: 200))
+        #expect(ends(from: 700, lasting: 200))
+    }
+
     @Test func unmeasuredWebsitesNeitherStartNorEndTrouble() {
         var signs = TroubleSigns()
-        signs.websites(.unknown, at: 0)
+        signs.websites(ipv4: .unknown, ipv6: .unknown, at: 0)
         #expect(!signs.present(at: 0))
-        signs.websites(.unreachable, at: 10)
-        signs.websites(.unknown, at: 20)
-        #expect(signs.present(at: 21))
+        signs.websites(ipv4: .unreachable, ipv6: .unknown, at: 10)
+        signs.websites(ipv4: .unknown, ipv6: .unknown, at: 20)
+        #expect(signs.webAccessInDoubt(at: 21))
         // Without new evidence the old failure expires, as it does in the health report.
-        #expect(!signs.present(at: 41))
-        signs.websites(.unreachable, at: 50)
-        signs.websites(.reachable, at: 53)
-        #expect(!signs.present(at: 53))
-        signs.portal(.portal, at: 60)
-        signs.portal(.unknown, at: 63)
-        #expect(signs.present(at: 64))
-        signs.portal(.internet, at: 66)
-        #expect(!signs.present(at: 66))
+        #expect(!signs.webAccessInDoubt(at: 41))
+        signs.websites(ipv4: .unreachable, ipv6: .unreachable, at: 50)
+        signs.websites(ipv4: .reachable, ipv6: .unreachable, at: 53)
+        #expect(!signs.webAccessInDoubt(at: 53))
+    }
+
+    @Test(arguments: [false, true]) func aNetworkThatOnlyLacksOneThingCountsForAMinute(onlyIPv6: Bool) {
+        var signs = TroubleSigns()
+        func check(lacks: Bool, at now: TimeInterval) {
+            if onlyIPv6 { signs.websites(ipv4: lacks ? .unreachable : .reachable, ipv6: .reachable, at: now) }
+            else { signs.portal(lacks ? .portal : .internet, at: now) }
+        }
+        for at in stride(from: 0.0, to: 300, by: 10) {
+            check(lacks: true, at: at)
+            #expect(signs.webAccessInDoubt(at: at + 1) == (at < 60) && signs.present(at: at + 1) == (at < 60), "at \(at)")
+        }
+        // It counts again after a minute without it, and for as long as nothing loads.
+        check(lacks: false, at: 300); check(lacks: true, at: 360)
+        #expect(signs.webAccessInDoubt(at: 361))
+        for at in stride(from: 370.0, to: 600, by: 10) {
+            check(lacks: true, at: at)
+            signs.websites(ipv4: .unreachable, ipv6: .unreachable, at: at)
+            #expect(signs.webAccessInDoubt(at: at + 1), "at \(at)")
+        }
     }
 }

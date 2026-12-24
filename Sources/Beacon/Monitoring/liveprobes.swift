@@ -22,9 +22,18 @@ struct TroubleConfig: Sendable {
     var trustedFor: TimeInterval = 60
     /// This many targets failing at about the same time means that the link itself loses packets.
     var linkFailureTargets = 2
-    /// Slow replies or one failing target count as trouble for this long. After that they are how
-    /// this network is, such as a satellite link. They count again after the same time without them.
+    /// This many failing at the same moment mean that nothing got through. Random loss almost never
+    /// takes so many pings of one round.
+    var interruptionTargets = 3
+    /// Slow replies, one failing target, a login page while websites load, or websites that load only
+    /// over IPv6 count as trouble for this long. After that they are how this network is, such as a
+    /// satellite link or one that blocks Apple's check page. They count again after the same time
+    /// without them.
     var minorSignLimit: TimeInterval = 60
+    /// When slow replies end after a longer time than that, this much full speed lets the score follow.
+    var slowEndDuration: TimeInterval = 30
+    /// But only once in this time, because the delay of some networks goes up and down all day.
+    var slowEndSpacing: TimeInterval = 600
 }
 
 extension Configuration {
@@ -33,7 +42,7 @@ extension Configuration {
 }
 
 /// Signs that something is wrong now. They keep probing at full speed, so only a change for the
-/// worse counts. Each sign holds for `troubleProbeDuration`.
+/// worse counts. A sign holds for `troubleProbeDuration`, an interruption for the health window.
 struct TroubleSigns {
     private struct Series {
         private var first = -TimeInterval.infinity, last = -TimeInterval.infinity
@@ -52,9 +61,13 @@ struct TroubleSigns {
     private var calibrationEnds = -TimeInterval.infinity
     private var replies: [String: (ms: Double, at: TimeInterval)] = [:]
     private var failures: [String: TimeInterval] = [:]
-    private var lost = Series(), slow = Series()
+    private var lost = Series(), slow = Series(), loginPage = Series(), onlyIPv6 = Series()
+    /// The last round in which no website loaded. A login page that is in the way does that too.
     private var websitesFailedAt = -TimeInterval.infinity
-    private var loginPageAt = -TimeInterval.infinity
+    /// When nothing got through for the last time.
+    private var interruptedAt = -TimeInterval.infinity
+    /// When replies stopped being slow after a long time.
+    private var slowEndedAt = -TimeInterval.infinity
 
     init(config: MonitoringConfig = Configuration.monitoring, limits: TroubleConfig = Configuration.trouble) {
         self.config = config; self.limits = limits
@@ -67,10 +80,16 @@ struct TroubleSigns {
             + Double(Configuration.health.minCycles) * config.probeInterval
     }
 
+    /// A change of delay counts in full here, however long the wait was. Only full speed can show
+    /// whether it is jitter.
     mutating func answered(_ target: String, ms: Double, at now: TimeInterval) {
-        if !RecentTrouble.warnings(ms: ms, previous: replies[target]?.ms, config: config).isEmpty {
+        if !RecentTrouble.warnings(ms: ms, previous: replies[target]?.ms, wait: config.probeInterval, config: config).isEmpty {
             slow.add(at: now, limit: limits.minorSignLimit)
         }
+        func isSlow(_ ms: Double) -> Bool { Health.latencyPenalty(ms) > config.recentTroublePenalty }
+        // A short slow phase ends while its own sign still holds.
+        if let before = replies[target], isSlow(before.ms), !isSlow(ms), !slowIsTrouble(at: now),
+           now - slowEndedAt >= limits.slowEndSpacing { slowEndedAt = now }
         replies[target] = (ms, now)
     }
 
@@ -78,28 +97,45 @@ struct TroubleSigns {
         guard let reply = replies[target], now - reply.at <= limits.trustedFor else { return }
         failures[target] = now
         lost.add(at: now, limit: limits.minorSignLimit)
+        // The pings of one round time out together.
+        if failures.values.filter({ now - $0 < 1 }).count >= limits.interruptionTargets { interruptedAt = now }
     }
 
     /// A round that could not be measured is no sign, and does not end an earlier one either.
-    mutating func websites(_ status: InternetStatus, at now: TimeInterval) {
-        if status != .unknown { websitesFailedAt = status == .unreachable ? now : -.infinity }
+    mutating func websites(ipv4: InternetStatus, ipv6: InternetStatus, at now: TimeInterval) {
+        guard ipv4 != .unknown else { return }
+        if ipv4 == .reachable {
+            websitesFailedAt = -.infinity
+        } else if ipv6 == .reachable {
+            websitesFailedAt = -.infinity
+            onlyIPv6.add(at: now, limit: limits.minorSignLimit)
+        } else {
+            websitesFailedAt = now; interruptedAt = now
+        }
     }
 
     mutating func portal(_ result: Latency.Captive, at now: TimeInterval) {
-        if result != .unknown { loginPageAt = result == .portal ? now : -.infinity }
+        if result == .portal { loginPage.add(at: now, limit: limits.minorSignLimit) }
     }
 
     /// Something that used to work has failed, so web access must be checked at full speed.
     func webAccessInDoubt(at now: TimeInterval) -> Bool {
         let duration = config.troubleProbeDuration
-        return now - websitesFailedAt <= config.websiteFreshFor || now - loginPageAt < duration
-            || lost.holds(at: now, for: duration, limit: limits.minorSignLimit)
+        return now - websitesFailedAt <= config.websiteFreshFor
+            || [lost, loginPage, onlyIPv6].contains { $0.holds(at: now, for: duration, limit: limits.minorSignLimit) }
             || failures.values.filter { now - $0 < duration }.count >= limits.linkFailureTargets
     }
 
+    private func slowIsTrouble(at now: TimeInterval) -> Bool {
+        slow.holds(at: now, for: config.troubleProbeDuration, limit: limits.minorSignLimit)
+    }
+
+    /// The score should recover from an interruption or a slow phase as fast as at full speed. An old
+    /// result leaves it after as many further probes at any pace, and at a slow one they would take
+    /// three times as long.
     func present(at now: TimeInterval) -> Bool {
-        now < calibrationEnds || webAccessInDoubt(at: now)
-            || slow.holds(at: now, for: config.troubleProbeDuration, limit: limits.minorSignLimit)
+        now < calibrationEnds || webAccessInDoubt(at: now) || slowIsTrouble(at: now)
+            || now - interruptedAt < Configuration.health.window || now - slowEndedAt < limits.slowEndDuration
     }
 }
 
@@ -176,7 +212,7 @@ final class LiveProbes {
 
     /// Call this at every wake of the shared clock: router trials and the HTTPS fallback have
     /// their own times. `interval` is the probe interval of the current level.
-    func poll(identity: Identity, epoch: Int, paused: Bool, interval: TimeInterval? = nil,
+    func poll(identity: Identity, epoch: Int, paused: Bool, interval: TimeInterval,
               now: TimeInterval = HealthTracker.now()) {
         if self.epoch != epoch {
             self.epoch = epoch
@@ -190,7 +226,7 @@ final class LiveProbes {
         offline = identity.type == NetType.offline
         updateTrouble(at: now)
         guard !paused else { return }
-        let pace = trouble ? config.probeInterval : max(config.probeInterval, interval ?? 0)
+        let pace = trouble ? config.probeInterval : max(config.probeInterval, interval)
         self.pace = pace
         // A wake may come this much before its time, to share it with other jobs.
         let slack = pace * Configuration.wake.earlyShare
@@ -240,6 +276,7 @@ final class LiveProbes {
         let healthyInterval = (config.healthyWebsiteInterval / pace).rounded(.up) * pace
         let webWorks = webHealthy && !signs.webAccessInDoubt(at: now)
         // Without pings, website checks are the first to notice an outage and stay in every round.
+        // So do those that fail over IPv4: only two failures within `websiteFreshFor` keep that in the menu.
         let pingsWork = lastWAN != nil && !needsFallback
         if websites.start(at: now, interval: (webWorks && pingsWork ? healthyInterval : pace) - slack) {
             let round = websiteRound
@@ -278,10 +315,11 @@ final class LiveProbes {
                 guard self.epoch == epoch else { return }
                 let at = self.clock(), ipv4 = checks.status(for: .ipv4)
                 self.webHealthy = ipv4 == .reachable
-                self.signs.websites(ipv4, at: at)
+                let ipv6 = checks.status(for: .ipv6)
+                self.signs.websites(ipv4: ipv4, ipv6: ipv6, at: at)
                 if ipv4 == .reachable {
                     self.selectWANFamily(.ipv4, epoch: epoch, now: at)
-                } else if ipv4 == .unreachable && checks.status(for: .ipv6) == .reachable {
+                } else if ipv4 == .unreachable && ipv6 == .reachable {
                     self.selectWANFamily(.ipv6, epoch: epoch, now: at)
                 }
                 self.receive?(epoch, .websites(checks))

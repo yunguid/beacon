@@ -110,6 +110,13 @@ private func expectApproximatelyEqual(_ actual: Double, _ expected: Double) {
 
 }
 
+/// The app must say how far apart its ticks are. Most tests read once a second, as an open menu does.
+extension BandwidthTracker {
+    mutating func record(_ counters: Counters?, at: Double) -> Update {
+        record(counters, at: at, interval: Self.sampleInterval)
+    }
+}
+
 @Suite struct BandwidthTrackerTests {
     @Test func failedReadPreservesTheLastGoodBaselineAndDoesNotAddZeroTraffic() {
         var tracker = BandwidthTracker(counters: counters(0, 0), at: 0)

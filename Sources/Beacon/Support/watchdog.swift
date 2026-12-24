@@ -20,12 +20,34 @@ final class Watchdog: @unchecked Sendable {
 
     static let interval = Configuration.reliability.watchdogInterval
 
+    /// How long the main thread leaves a question open. The watchdog asks at each of its checks.
+    struct MainThread {
+        /// The first question without an answer. The time since the last answer would be too long,
+        /// because it includes the time in which nobody asked. That alone can be 90 seconds, because a
+        /// check waits for a wake that happens anyway.
+        private var askedAt: TimeInterval?
+        private var lastCheck: TimeInterval
+
+        init(at now: TimeInterval) { lastCheck = now }
+
+        /// Asks again. Returns how long the first open question has been waiting.
+        mutating func check(at now: TimeInterval, interval: TimeInterval) -> TimeInterval {
+            // The timer does not fire during sleep. A long gap means that the Mac just woke, and that
+            // time does not count.
+            if now - lastCheck > interval * 2 { askedAt = nil }
+            lastCheck = now
+            let first = askedAt ?? now
+            askedAt = first
+            return now - first
+        }
+        mutating func answered() { askedAt = nil }
+    }
+
     private let limits: Limits
     private let queue = DispatchQueue(label: "beacon.watchdog", qos: .utility, autoreleaseFrequency: .workItem)
     private var timer: DispatchSourceTimer?
     private let lock = NSLock()
-    private var mainRepliedAt = BandwidthClock.now()
-    private var lastTick = BandwidthClock.now()
+    private var mainThread = MainThread(at: BandwidthClock.now())
     private let startedAt = BandwidthClock.now()
     private var relaunching = false
 
@@ -56,17 +78,12 @@ final class Watchdog: @unchecked Sendable {
     private func tick() {
         let now = BandwidthClock.now()
         lock.lock()
-        // The timer does not fire during sleep; a long gap means we just woke, so the main
-        // thread's last reply is stale for that reason alone. Start a fresh measurement.
-        let woke = now - lastTick > limits.watchdogInterval * 2
-        lastTick = now
-        if woke { mainRepliedAt = now }
-        let unresponsive = now - mainRepliedAt
+        let unresponsive = mainThread.check(at: now, interval: limits.watchdogInterval)
         lock.unlock()
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.lock.lock(); self.mainRepliedAt = BandwidthClock.now(); self.lock.unlock()
+            self.lock.lock(); self.mainThread.answered(); self.lock.unlock()
         }
 
         let reading = Reading(fileDescriptors: ResourceUsage.openFileDescriptors(),

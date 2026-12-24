@@ -4,13 +4,14 @@ import Foundation
 /// Probing less often on purpose says nothing about the network, so that extra waiting does not
 /// age a result: a score rests on about the same number of probes at every interval. Without
 /// this, one lost ping at ten seconds would weigh as much as three at three seconds.
+/// Failures age like answers: with their real age they would count for less than the answers
+/// around them, and slow probing would hide half of the loss. After an interruption
+/// `TroubleSigns` keeps full speed until it has left the score.
 enum ProbeAge {
     struct Result {
         var at: TimeInterval
         /// The probe interval in force when the result was recorded.
         var interval: TimeInterval
-        /// A failure keeps its real age, so an old outage leaves the score as fast as always.
-        var failed: Bool
     }
 
     /// `results` are ordered by time. A gap counts in full beyond its planned interval, which
@@ -22,10 +23,18 @@ enum ProbeAge {
         for (index, result) in results.enumerated().reversed() {
             let planned = max(result.interval, next.interval)
             skipped += max(0, min(next.at - result.at, planned) - usual)
-            ages[index] = now - result.at - (result.failed ? 0 : skipped)
+            ages[index] = now - result.at - skipped
             next = (result.at, result.interval)
         }
         return ages
+    }
+
+    /// The part of a change in delay that counts as jitter after a planned wait. Delay also moves
+    /// slowly, so replies that are further apart differ by more. How much more depends on the
+    /// network. The square root is right for delay that wanders at random, which lies between a
+    /// steady drift and a change with every ping.
+    static func jitterShare(after wait: TimeInterval, usual: TimeInterval = Configuration.monitoring.probeInterval) -> Double {
+        (usual / max(usual, wait)).squareRoot()
     }
 }
 
@@ -77,24 +86,21 @@ struct LiveHealthTracker {
         return true
     }
 
-    /// A target that has not answered in any of these rounds may block pings, so its silence is
-    /// not a failed round.
     private func ages(of rounds: [Round], now: TimeInterval) -> [TimeInterval] {
-        func answered(_ verdict: Latency.EchoVerdict) -> Bool { if case .wan = verdict { return true }; return false }
-        let slots = rounds.first?.sample.targets.indices ?? 0..<0
-        let working = slots.filter { slot in rounds.contains { answered($0.sample.targets[slot]) } }
-        return ProbeAge.ages(of: rounds.map { round in
-            let failed = slots.isEmpty ? round.sample.ms == nil : working.contains { round.sample.targets[$0] == .noReply }
-            return .init(at: round.sample.at, interval: round.interval, failed: failed)
-        }, now: now, interval: probeInterval, usual: monitoring.probeInterval)
+        ProbeAge.ages(of: rounds.map { .init(at: $0.sample.at, interval: $0.interval) },
+                      now: now, interval: probeInterval, usual: monitoring.probeInterval)
     }
 
     /// The samples within the health window, dated so that the model sees these ages.
     private func modelSamples(_ rounds: [Round], now: TimeInterval) -> [HealthSample] {
-        zip(rounds, ages(of: rounds, now: now)).compactMap { round, age in
+        zip(rounds.indices, ages(of: rounds, now: now)).compactMap { index, age in
             guard age <= config.window else { return nil }
-            var sample = round.sample
+            var sample = rounds[index].sample
             sample.at = now - age
+            if index > 0 {
+                let wait = max(rounds[index - 1].interval, rounds[index].interval)
+                sample.jitterShare = ProbeAge.jitterShare(after: wait, usual: monitoring.probeInterval)
+            }
             return sample
         }
     }
@@ -236,15 +242,18 @@ struct RecentTrouble {
     enum Warning: String { case latency, jitter, loss }
     /// When each warning ends.
     private var events: [String: TimeInterval] = [:]
-    private var previous: [String: Double] = [:]
+    private var previous: [String: (ms: Double, interval: TimeInterval)] = [:]
 
-    /// The warnings one reply deserves, compared with the previous one from the same target.
-    static func warnings(ms: Double, previous: Double?, config: MonitoringConfig = Configuration.monitoring,
+    /// The warnings one reply deserves, compared with the previous one from the same target. `wait`
+    /// is the planned time between the two. The speed of a change counts, because delay that only
+    /// moves slowly also differs a lot after a long wait.
+    static func warnings(ms: Double, previous: Double?, wait: TimeInterval, config: MonitoringConfig = Configuration.monitoring,
                          health: HealthConfig = Configuration.health) -> [Warning] {
         var warnings: [Warning] = []
         if Health.latencyPenalty(ms, config: health) > config.recentTroublePenalty { warnings.append(.latency) }
-        if let previous, Health.jitterPenalty(abs(ms - previous), latencyMs: max(ms, previous), config: health) > config.recentTroublePenalty {
-            warnings.append(.jitter)
+        if let previous {
+            let change = abs(ms - previous) * min(1, config.probeInterval / wait)
+            if Health.jitterPenalty(change, latencyMs: max(ms, previous), config: health) > config.recentTroublePenalty { warnings.append(.jitter) }
         }
         return warnings
     }
@@ -252,19 +261,20 @@ struct RecentTrouble {
     /// `interval` is the current probe interval. A longer one also extends the warning, so that it
     /// does not go out before the next reply can renew it.
     mutating func record(_ verdict: Latency.EchoVerdict, target: String, label: String,
-                         at now: TimeInterval = HealthTracker.now(), interval: TimeInterval? = nil) {
+                         at now: TimeInterval = HealthTracker.now(), interval: TimeInterval) {
         var warnings: [Warning] = []
         switch verdict {
         case .wan(let ms):
-            warnings = Self.warnings(ms: ms, previous: previous[target], config: config, health: health)
-            previous[target] = ms
+            let before = previous[target]
+            warnings = Self.warnings(ms: ms, previous: before?.ms, wait: max(before?.interval ?? 0, interval), config: config, health: health)
+            previous[target] = (ms, interval)
         case .noReply:
             // A destination that never answered may simply block probing.
             if previous[target] != nil { warnings = [.loss] }
         case .onPath, .unmeasured: break
         }
         events = events.filter { now < $0.value }
-        let end = now + config.recentTroubleDuration + max(0, (interval ?? 0) - config.probeInterval)
+        let end = now + config.recentTroubleDuration + max(0, interval - config.probeInterval)
         for warning in warnings { events["\(label) \(warning.rawValue)"] = end }
     }
     mutating func websitesFailed(at now: TimeInterval = HealthTracker.now()) {
