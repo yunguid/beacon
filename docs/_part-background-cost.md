@@ -50,7 +50,7 @@ A failed ping is one that was lost, answered by equipment nearby, or could not b
 
 ### How soon an outage shows
 
-These are the longest times from the start of a fault until the menu shows it. They come from the simulation in `ProbeRhythmTests`, with each fault starting at hundreds of different moments between two probes:
+These are the longest times from the start of a fault until the menu shows it. They come from the simulation in `ProbeRhythmTests`, with each fault started at 88 different moments and with three amounts of timer delay. The test in the repository uses ten moments, to stay fast. The first column uses the old intervals. The old code itself gave the same times within a second.
 
 | Fault | Before activity levels | Normal | On battery |
 | --- | --- | --- | --- |
@@ -88,7 +88,7 @@ A router reply is used for seven seconds plus one probe interval. That is until 
 ## How Beacon works, "Local connection health"
 
 - **Trials:** replace “retain their three-second cadence” with “keep their interval”.
-- **Promotion:** replace “During the next 15 seconds” with “During the next 15 seconds, or 50 seconds on battery, where the measurements are further apart”.
+- **Promotion:** replace “two confirmations one second apart” with “two confirmations at the next wakes, at least one second apart”, and “During the next 15 seconds” with “During the next 15 seconds, or 50 seconds on battery, where the measurements are further apart”.
 
 ## How Beacon works, "Connection health"
 
@@ -125,6 +125,8 @@ In the last paragraph, replace “over the 10-second window” with “over a fu
 - `connections`: “Socket snapshot of the last full ten-second measurement, or `null` if none ended in the last 15 seconds. Beacon measures only while the menu is open, so this is `null` in most entries. Entries from before activity levels nearly always have it.”
 - `down_peak_Bps`, `up_peak_Bps`: “Highest average between two readings in this log window, rather than the menu's peak since connecting. It covers about one second while the menu is open or during trouble, and five to seven seconds otherwise. Older entries always hold one-second rates.”
 - `recent_trouble`: “active in the last ten seconds, or 17 while probes are ten seconds apart”.
+- `loss`, `lat_ms`, `gw_ms`: “On battery an entry rests on about 6 rounds of pings instead of 20, so a single lost ping is a larger part of `loss`.”
+- `health_window_s`, `health_weighting`: “On battery the age of a good result leaves out the extra wait between probes. See [Connection health](HOW-IT-WORKS.md#connection-health).”
 
 ## Architecture
 
@@ -193,6 +195,25 @@ func wake(_ jobs: Set<WakeJob>) {
 - **Warnings.** Pass `interval: clock.intervals.probe` in the three calls of `recentTrouble.record`.
 - **`PowerMonitor`** registers with macOS when it is created. Create it at launch and not as a default value of a property, so that tests that make an `AppDelegate` do not.
 
+### Limits that assumed a probe every three seconds
+
+| Limit | At ten seconds |
+| --- | --- |
+| `wanFreshFor`, 10 s | Unchanged. The HTTPS fallback now also needs seven seconds of unanswered pings. An outage verdict needs a failed website round, and that has already brought back full speed. |
+| `gatewayFreshFor`, 10 s | Grows with the interval, to 17 s. |
+| `healthyWebsiteInterval`, 15 s | Rounded up to whole rounds, so 20 s. |
+| `websiteFreshFor`, 30 s | Unchanged. Healthy website rounds start 20 to 21 seconds apart. |
+| `fallbackFailureFreshFor`, 20 s | Unchanged. It only matters while websites fail, which is at full speed. |
+| `troubleProbeDuration`, 15 s | Unchanged. It counts from the last sign, and during trouble the next chance for one is three seconds away. |
+| Router measurements, 3 s | The session gets the interval with every poll. Trials keep their own times and run at the next wake. |
+| Three failures before other router protocols are tried | Unchanged. The first failure already brings back full speed. |
+| `localProbationInterval`, 15 s | Grows with the interval, to 50 s, so that it covers the same number of measurements. |
+| Health window, 60 s, and `minCycles` | A good result does not age during the extra wait. A new network starts with 17 seconds at full speed, enough for the first score. |
+| `ProbeLane.expedite` | Gone. The interval is passed at every start and counts from the last one, so a shorter interval takes effect at once. |
+| `recentTroubleDuration`, 10 s | Grows with the interval, to 17 s. |
+| `latencyStaleAfter`, 60 s | Unchanged. The oldest of the five readings behind the menu bar latency is at most 53 seconds old. |
+| `bandwidthMaxSampleInterval`, 5 s | Grows to three planned readings, so 15 s. |
+
 ### App Nap
 
 macOS can put a menu bar app to sleep. Then its timers fire late, by seconds or more. An app is a candidate when it is not in front, has drawn nothing visible lately, plays no sound and holds no activity ([Apple's guide](https://developer.apple.com/library/archive/documentation/Performance/Conceptual/power_efficiency_guidelines_osx/AppNap.html)). A visible status item [counts as a window](https://asciiwwdc.com/2013/sessions/209). It is hidden behind a full-screen app, in a menu bar that hides itself, behind the notch, and while the display sleeps. That is when Beacon would be slowed down.
@@ -210,6 +231,7 @@ The remedy is the one call to `beginActivity` above, with the result kept in a p
 
 - `App/beacon.swift`: one report for each event and one drawing for each round. `updateTitle()` runs up to three times in a tick and again after each probe result. Every time it computes both health reports and builds all rows. Compute the reports once for each event and pass them on, set the rows only while the menu is open, and draw the status item once after a round.
 - `App/beacon.swift`: run the timers for identity, stats and heartbeat from `.tick` when they are due. With the watchdog they add about six wakes a minute to the 20.
+- `App/beacon.swift`: keep `lastLatAt` on `BandwidthClock`, like every other age. It is a `Date`, so setting the Mac's clock back makes an old latency look fresh. `speedTestCooldownUntil` has the same weakness.
 - `Support/Configuration.swift`:
   - `watchdogLeeway`: 30 instead of 5, so that this wake can join others. That is safe, because the watchdog takes only a gap of more than two minutes for sleep.
   - `appMaxSampleSeconds` is no longer used and can go.

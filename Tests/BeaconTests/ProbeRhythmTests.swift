@@ -197,9 +197,12 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
     @Test(arguments: [0, 0.5, 1]) func aHealthyNetworkOnBatteryIsProbedSlowlyAndNeedsNoFallback(lateness: Double) throws {
         let simulation = ProbeSimulation(onBattery: true, lateness: lateness) { _ in Network() }
         var reports: [HealthReport?] = [], routerReports: [HealthReport?] = []
+        var latencyReadings: Set<Int> = [], websitesAreFresh: Set<Bool> = []
         simulation.observe = {
             guard $0.now > 20 else { return }
             reports.append($0.health.report(now: $0.now)); routerReports.append($0.localHealth.report(now: $0.now))
+            latencyReadings.insert($0.health.latencyReadings(now: $0.now).count)
+            websitesAreFresh.insert($0.health.hasFreshWebCheck(now: $0.now))
         }
         simulation.run(until: 660)
 
@@ -211,6 +214,7 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(gaps(simulation.websiteRounds).allSatisfy { (18...22.1).contains($0) })
         #expect(reports.allSatisfy { $0?.score == 100 && $0?.internetReachable == true })
         #expect(routerReports.allSatisfy { $0?.score == 100 })
+        #expect(latencyReadings == [Configuration.monitoring.displayLatencyReadings] && websitesAreFresh == [true])
         #expect(simulation.wakes.filter { $0 >= 60 }.count <= 10 * 12)
     }
 
