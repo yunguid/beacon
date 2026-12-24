@@ -1,111 +1,107 @@
 # Development
 
+- [Building from source](#building-from-source) and [command-line modes](#command-line-modes)
+- [Project layout](#project-layout) and [configuration](#configuration)
+- [Testing](#testing) and [checks on a real Mac](#checks-on-a-real-mac)
+- [Code signing](#code-signing)
+
 ## Building from source
 
-Requires macOS 14 or later, Python 3 (for the build-cache helper), and the Xcode Command Line Tools (`xcode-select --install`). The full Xcode app is optional. Tests use Swift Testing, so install a toolchain that includes it (Swift 6 or later); `Package.swift` declares Swift tools version 5.9 but does not supply the Testing library.
+You need macOS 14 or later, Python 3 for the build scripts, and the Xcode Command Line Tools (`xcode-select --install`). The full Xcode app is not needed. The tests use Swift Testing, which comes with Swift 6 or later.
 
 ```bash
 git clone https://github.com/yunguid/beacon.git
-cd mac-net-monitor-toolbar
+cd beacon
 make run
 ```
 
 | Command | What it does |
 | --- | --- |
-| `make build` | Incrementally build the optimized universal binary to `build/Beacon` |
-| `make app` | Build and update `Beacon.app`; copy changed files and sign only when needed (ad hoc unless `SIGN_ID` is set) |
-| `make run` | `make app`, then open it |
-| `make test` | Run the Swift Testing suites, including local socket and process integration tests |
-| `make test-build` | Test compiler-cache invalidation and build/sign a tiny Swift fixture to check the Makefile |
-| `make check` | Build, run `./build/Beacon --sample`, print its output and validate its final JSON line with Python 3 |
-| `make dist` | Build and sign the app, then package `dist/Beacon-<version>.zip` and print its SHA-256 |
-| `make notarize` | Package, submit for notarization, staple the app and rebuild the zip; requires a signing identity and stored notary credentials |
-| `make icon` | Generate `Resources/AppIcon.icns` from the icon script when needed |
-| `make clean` | Remove `build/`, `.build/`, `Beacon.app/` and `dist/` |
+| `make build` | Builds the optimized universal binary `build/Beacon` |
+| `make app` | Builds and updates `Beacon.app`. It is signed ad hoc unless `SIGN_ID` is set. |
+| `make run` | `make app`, and then opens the app. If Beacon already runs, quit it first. Otherwise the old copy stays. |
+| `make test` | Runs the Swift Testing suites, which need no internet |
+| `make test-build` | Tests the build scripts with a tiny Swift program |
+| `make check` | Builds, runs `./build/Beacon --sample` and checks that its last line is valid JSON. It uses the internet. |
+| `make dist` | Builds and signs the app, packs `dist/Beacon-<version>.zip` and prints its SHA-256 |
+| `make notarize` | Packs the app, sends it to Apple for notarization, staples it and packs it again. It needs a signing identity and stored credentials. |
+| `make icon` | Makes `Resources/AppIcon.icns` from the icon script when needed |
+| `make clean` | Removes `build/`, `.build/`, `Beacon.app/` and `dist/` |
 
-The default build targets both `arm64` and `x86_64`, with macOS 14.0 as the deployment target. `ARCHS`, `MIN_OS`, `SWIFT_FLAGS`, `SWIFT_TEST_FLAGS`, `SWIFTC`, `SWIFT_JOBS`, `MACOS_SDK` and `SIGN_ID` can be overridden on the make command line. `make check` performs real internet probes; it is separate from the test suite.
+The default build is for `arm64` and `x86_64`, with macOS 14.0 as the oldest version. You can set `ARCHS`, `MIN_OS`, `SWIFT_FLAGS`, `SWIFT_TEST_FLAGS`, `SWIFTC`, `SWIFT_JOBS`, `MACOS_SDK` and `SIGN_ID` on the command line of `make`.
 
-## Incremental app builds
+### Incremental builds
 
-`make app` retains optimized object files and Swift dependency records under `build/objects/<architecture>/`. It passes all source files to the [Swift driver's incremental compilation mode](https://github.com/swiftlang/swift/blob/main/docs/Driver.md#incremental-builds), which decides which files and dependents must be rebuilt. Four compiler jobs run in parallel by default (`SWIFT_JOBS=4`); `-O` optimization and both release architectures remain the defaults. This avoids maintaining a hand-written Swift dependency graph or changing the app to a debug build.
+`make app` keeps object files and dependency records under `build/objects/<architecture>/`. It gives all source files to the [incremental mode of the Swift driver](https://github.com/swiftlang/swift/blob/main/docs/Driver.md#incremental-builds), which decides what to compile again. Four jobs run in parallel (`SWIFT_JOBS=4`). An unchanged build compiles, copies and signs nothing. An edit in one file compiles only that file for each architecture. The first import of an SDK and edits to widely used types take longer.
 
-The cache helper tracks compiler identity/version, SDK identity, deployment target, compiler flags and the source-file list. Compiler/SDK/flag changes discard incompatible objects; adding, removing or renaming a source and deleting cached outputs trigger a rebuild. Changing `ARCHS` rebuilds the combined binary even if the selected architecture's binary is older. Unchanged builds skip compilation, copying and signing. Resource-only changes update and re-sign the bundle without recompiling Swift. Changing `SIGN_ID` triggers signing again. A rebuilt executable is copied into place atomically so an already-running instance can finish using its old binary.
+- Another compiler, SDK, deployment target or set of flags makes the old objects unusable, and they are dropped. A source file that is added, removed or renamed starts a rebuild. So does a deleted output.
+- Another `ARCHS` rebuilds the combined binary, and another `SIGN_ID` signs again. A change in the resources updates and signs the app without compiling.
+- A new binary is moved into place in one step, so a running copy can finish with the old one.
+- The scripts compare times in nanoseconds with `scripts/run-if-stale.py`. The `make` 3.81 of macOS compares whole seconds and can miss quick edits.
 
-Build steps check input timestamps with nanosecond precision through `scripts/run-if-stale.py`. The bundled macOS make 3.81 compares whole seconds, so relying on its timestamp checks alone can miss rapid edits or cache changes.
-
-For a local-only build, `make app ARCHS=arm64` or `make app ARCHS=x86_64` builds just that architecture. Run ordinary `make app` afterward to restore the default universal app. Keep the default architectures for `make dist` and releases. `make clean` removes the incremental caches as well as the generated artifacts; it is unnecessary for ordinary edits or configuration changes.
-
-An unchanged build skips compilation entirely, and a one-file edit rebuilds only that file for each architecture. First-time SDK imports and edits to widely used declarations take longer.
+For a local build, `make app ARCHS=arm64` or `make app ARCHS=x86_64` builds one architecture. Keep both for `make dist` and releases. `make clean` is not needed for ordinary edits.
 
 ## Command-line modes
 
-The app binary has four modes that run without the menu bar UI:
+The binary in the app has four modes without a menu. They print their result and add nothing to the files of Beacon.
+
+| Option | What it does |
+| --- | --- |
+| `--sample` | Runs one round of probes. It prints a summary, a `probe:` line with the details, a `wifi:` line and a JSON object. The JSON is always the last line. It skips the router and asks for no permission, so names can be missing. |
+| `--speedtest` | Runs the speed test of the menu and prints progress and the full result. `--low-data` uses the budget of 8 MB. This mode does not detect a metered network and has no pause between tests. |
+| `--local-sample` | Finds the router and sends twenty probes, three seconds apart. It prints the protocol, score, loss, jitter and median latency. It needs Local Network access. If the router changes during the run, the result is discarded. |
+| `--local-probe` | Tries ICMP, DNS, TCP 443, TCP 80 and DHCP INFORM once each, even if ICMP works. It prints times, timeouts and reasons. No lease is renewed and no setting applied. |
 
 ```bash
 Beacon.app/Contents/MacOS/Beacon --sample
 ```
 
-Runs one probe cycle and prints a summary line, a `probe:` detail line and a sample JSON object. It skips router probes and CoreWLAN reads, and does not request Location or Local Network permission. It may still obtain an already-readable Wi-Fi name through system helpers; BSSID and radio details are omitted. This one-shot mode does not build a rolling health history or include the GUI's full diagnostic snapshot.
-
-```bash
-Beacon.app/Contents/MacOS/Beacon --speedtest
-```
-
-Runs the same transfer engine as the menu and prints progress and the full result. Add `--low-data` to use the 8 MB budget. Unlike the GUI, this mode does not automatically detect a metered network or enforce menu cooldowns.
-
-```bash
-Beacon.app/Contents/MacOS/Beacon --local-sample
-```
-
-Discovers the physical IPv4 or IPv6 router, including behind a VPN, and prints twenty local probes at three-second intervals plus their health score, loss, jitter and median latency. Uses the same protocol fallback selection as the menu and names the active protocol. Requires Local Network access. Discards the result if the router changed during the run.
-
-```bash
-Beacon.app/Contents/MacOS/Beacon --local-probe
-```
-
-Tries ICMP, nonrecursive DNS, TCP 443/80 and IPv4 DHCP INFORM once each against the physical router. Prints response times, timeouts, and unavailable reasons. No lease is renewed or configuration applied. This diagnostic intentionally checks all protocols even if ICMP works; normal monitoring uses the selected protocol with occasional background trials of higher-priority methods.
-
-CLI results are printed to standard output; these modes do not append sample or speed-test records to `stats.jsonl`.
-
-`App/CLI.swift` owns argument parsing and command execution; `main.swift` only dispatches the selected command or starts the GUI. If multiple commands are supplied, priority is `--sample`, `--local-probe`, `--local-sample`, then `--speedtest`, regardless of argument order. `--low-data` modifies speed tests only. Unrecognized arguments are ignored; without a recognized command, the GUI starts.
+If you give several, the first one counts in the order `--sample`, `--local-probe`, `--local-sample`, `--speedtest`. Unknown options are ignored. Without a known option the menu bar app starts.
 
 ## Project layout
 
 ```text
 Sources/Beacon/
-  App/          App lifecycle and entry point
-  Monitoring/   Probe scheduling, ICMP/HTTPS, router protocols, health, network identity,
-                bandwidth/app attribution, connection snapshots and speed tests
-  Shared/       Types that the sampler, history, fault finder, alerts and UI agree on
-  Support/      Configuration, shared constants, process helpers, logs and watchdog
-  UI/           Menu bar rendering
+  App/          App lifecycle, menu and command line
+  Monitoring/   Probes, router protocols, health, Wi-Fi, fault finder, alert rules,
+                traffic by app and speed tests
+  Shared/       Types that several parts agree on
+  Support/      Configuration, timer, power source, history store, logs, helpers and watchdog
+  UI/           Menu bar item, menu rows, history window and notifications
 Resources/      App metadata and icon
 Tests/          Swift Testing suites
-docs/           User and developer documentation
-scripts/        Incremental build helpers/tests and icon generation
+docs/           Documentation
+scripts/        Build scripts with their tests, and the icon script
 ```
 
-The Makefile and Swift package pick up any Swift file under `Sources/Beacon/` automatically. The monitoring and support files open with comments explaining their design; [How Beacon works](HOW-IT-WORKS.md) covers the same ground for readers.
-
-See [Architecture](ARCHITECTURE.md) for component responsibilities and deliberate tradeoffs.
+The Makefile and the Swift package find every Swift file under `Sources/Beacon/` by themselves. [Architecture](ARCHITECTURE.md) says which component does what.
 
 ## Configuration
 
-Product tuning lives in one file, [`Support/Configuration.swift`](../Sources/Beacon/Support/Configuration.swift), with typed sections:
+All limits and intervals are values in the types below. Each has one instance in `Configuration`, such as `Configuration.alerts`. They are compiled in, so edit the file and build again. There is no settings file. The choices of the user are in `UserDefaults`.
 
-| Type | Contents |
-| --- | --- |
-| `MonitoringConfig` | Probe cadence/timeouts, website and fallback freshness, router retry policy, bandwidth sampling, identity cache lifetimes and recent trouble/reconnect thresholds. |
-| `HealthConfig` | Model identifier, delay/loss calibration, recency weighting, outlier rules, scoring window, startup settling and display smoothing. |
-| `SpeedTestConfig` | Standard/Low Data Mode budgets, stream counts, request sizes, warmup/stability rules, timeouts, cooldowns and result lifetime. |
-| `LoggingConfig` | Stats cadence, byte limit and compaction retention, probe history cap, diagnostic rotation/throttling and heartbeat cadence. |
-| `ActivityConfig` (in `Shared/ActivityLevel.swift`) | Tick, probe and Wi-Fi intervals for each activity level. Defined, but not connected yet. |
-| `SignalQualityConfig` (in `Shared/WiFiTypes.swift`) | Signal and noise limits for the Wi-Fi rating. |
-| `ReliabilityConfig` | Watchdog resource/hang limits and timing, restart grace periods, helper deadlines and stale-file cleanup. |
+| Type | File | Contents |
+| --- | --- | --- |
+| `MonitoringConfig` | `Support/Configuration.swift` | Probe intervals at full speed and timeouts, freshness of results, router protocols, rates, caches, warnings and reconnects |
+| `HealthConfig` | `Support/Configuration.swift` | Name of the model, calibration of delay and loss, weights, outliers, window, start and smoothing |
+| `SpeedTestConfig` | `Support/Configuration.swift` | Data budgets, connections, request sizes, ramp-up, stability, timeouts and pauses |
+| `LoggingConfig` | `Support/Configuration.swift` | Intervals and sizes of the stats file and the diagnostic log, and the heartbeat |
+| `ReliabilityConfig` | `Support/Configuration.swift` | Limits of the watchdog, restart, deadlines for helpers and cleanup of old files |
+| `ActivityConfig` | `Shared/ActivityLevel.swift` | Intervals of each [activity level](HOW-IT-WORKS.md#activity-levels), and whether it measures the traffic of apps |
+| `WakeConfig` | `Support/wakeschedule.swift` | How early or late a job may run to share a wake |
+| `TroubleConfig` | `Monitoring/liveprobes.swift` | Which signs bring back full speed, and for how long |
+| `AppSamplingConfig` | `Monitoring/appbandwidth.swift` | Length of the first measurement and the delay after the menu opens |
+| `HTTPFetchConfig` | `Monitoring/httpmessage.swift` | Size limits for replies and the `User-Agent` of the website checks |
+| `SignalQualityConfig` | `Shared/WiFiTypes.swift` | Limits of signal and noise for each rating |
+| `WiFiSamplerConfig` | `Monitoring/wifisource.swift` | Time limit for a roam, reuse of names, spacing of new connections to the Wi-Fi service, and the limit for a slow reading |
+| `FaultFinderConfig` | `Monitoring/faultfinder.swift` | Limits of loss and delay for naming a place, and how long a problem must last |
+| `AlertConfig` | `Monitoring/alertpolicy.swift` | Waiting times, repeat times and the hourly limit for notifications |
+| `HistoryStoreConfig` | `Support/historystore.swift` | Length of a history point, write interval, size limits, memory limit while the disk refuses writes, and what merging keeps apart |
+| `HistoryWindowConfig` | `UI/historymodel.swift` | Points and refresh interval of each range, and the limits for gaps, outages and small marks |
 
-These are compiled defaults: edit the file and rebuild. `Configuration` exposes immutable defaults; speed tests retain their `.standard` and `.lowData` presets. Related values are computed, including healthy website cadence, the initial fallback delay, sampler timeout/freshness and retained stats bytes. Component constants such as `Health.window` are aliases to these defaults, not independent settings.
+`SpeedTestConfig` has two instances, `.standard` and `.lowData`. Some values are calculated from others, such as the interval of healthy website checks. Constants such as `Health.window` only repeat a value from here.
 
-Policy components accept value-type overrides for tests. For example:
+Types take their configuration as a parameter, so a test can change it:
 
 ```swift
 var config = Configuration.health
@@ -113,26 +109,208 @@ config.window = 30
 var tracker = LocalHealthTracker(config: config)
 ```
 
-Resetting a tracker preserves its configuration. Low-level OS adapters use the compiled defaults; scheduler tests replace their I/O through transport closures. Keep custom health metadata consistent by passing the same configuration to `HealthStatsSnapshot`. Scoring calibration changes should also update the model identifier and the explanation in [How Beacon works](HOW-IT-WORKS.md).
-
-UI layout and font values, wire-format constants and unit conversions stay beside their implementations. User choices remain in `UserDefaults`. There is no runtime settings file.
+A reset of a tracker keeps its configuration. If you change the calibration of the score, also change `HealthConfig.model` and [the explanation](HOW-IT-WORKS.md#the-score). Layout, fonts and formats stay beside the code that uses them.
 
 ## Testing
 
-`make test` runs every suite. Runtime depends on the machine and toolchain; several tests deliberately wait for timers or timeouts. A few tests use the real system:
+`make test` runs every suite. It needs local sockets and processes, so run it outside a strict sandbox. No test needs the internet or runs a real speed test. Some use the real system:
 
-- ICMP tests ping `127.0.0.1` and an unroutable test address
-- Local protocol tests use temporary loopback sockets for DNS, TCP and DHCP responses
-- Process tests launch small helpers and inspect this process's own heap with `heap(1)` to catch leaks
-- Speed test engine tests run against a simulated link in real time
+- The ICMP tests ping `127.0.0.1` and the documentation address `192.0.2.1`, which never answers. That ping may leave the Mac.
+- The router protocol tests use sockets on the same Mac for DNS, TCP and DHCP replies.
+- `SystemConnectionTests` make real connections to small servers on the same Mac. They cover silence, a closed connection, an endless page, an unknown name and a certificate that nobody trusts.
+- The process tests start small helpers and look for leaks with `heap(1)`.
+- `HistoryWindowTests` open the real history window for a moment.
 
-No test needs a working internet connection or runs a real Cloudflare speed test. The ICMP timeout test sends a probe to the documentation address `192.0.2.1`, which may leave the Mac through its default route.
+`ProbeRhythmTests` run the real scheduler, router session, health trackers and timer rules on a simulated clock and network. `AppSamplingTests` run the whole life of `nettop` against a small script. `AlertPolicyTests` play written timelines and compare the full list of alerts. When you change a rule for notifications, add the timeline that shows why.
 
-Newer Command Line Tools keep the Swift Testing macro plugin where the compiler does not look for it; `make test` passes that directory itself when it exists. If a release still reports missing `TestingMacros`, try `make test SWIFT_TEST_FLAGS="--build-system native"`. The tests need local socket and process access; run them outside a restrictive sandbox.
+Newer Command Line Tools keep a plugin of Swift Testing where the compiler does not look for it. `make test` passes that folder itself. If the compiler still misses `TestingMacros`, try `make test SWIFT_TEST_FLAGS="--build-system native"`.
+
+## Checks on a real Mac
+
+Tests cannot show whether macOS behaves as expected. This list can. It is written for one person, one sitting and the first look at the app. Follow the order, because later checks use what earlier ones set up. The last one measures for two hours and needs nobody.
+
+You need a MacBook with macOS 14 or later, Wi-Fi, and a router whose internet cable you can unplug. On another Mac, skip the steps with a battery and a lid.
+
+If something differs from the text, write down the number of the check, the time, and the lines of the log around it. The log contains network names and identifiers of access points. Remove them before you publish anything.
+
+### Build and start
+
+1. Open Terminal and get the code. If the tools are missing, run `xcode-select --install` first.
+
+   ```bash
+   git clone https://github.com/yunguid/beacon.git
+   cd beacon
+   make test
+   ```
+
+   Every suite passes. A history window may appear for a moment.
+
+2. Run `make check`. The `probe:` line has `www.fastly.com=ok`, `www.google.com=ok` and `portal=internet`. The `wifi:` line shows a rating and the values of your Wi-Fi. No error follows the JSON in the last line.
+
+3. Run `make app`. It ends without an error, and `Beacon.app` is in the folder.
+
+4. Open a second Terminal window for the log and leave it open. The file does not exist yet, so the command waits for it.
+
+   ```bash
+   tail -F ~/Library/Logs/Beacon/Beacon.log
+   ```
+
+5. Run `make run` in the first window. The menu bar shows `…`. After a few seconds it shows a latency with a spinner, and soon after that something like `9ms │ 100%`.
+
+6. macOS asks for Location, for Notifications and, from macOS 15, for access to the local network. Allow all three. The log says `location access: granted` and `notification permission: allowed`.
+
+### Read the menu
+
+7. Click the menu bar item. Compare the rows with [the table in the user guide](USER-GUIDE.md#the-menu). On a good connection the first row says that no problem was found, and both health rows show a score near 100%. The Wi-Fi row has a rating and two lines of values.
+
+8. Start a large download in a browser. Then open the menu and leave it open for a minute. **Traffic** changes about every five seconds. **Top apps** has a first list after about four seconds and then changes at most every ten seconds.
+
+9. Click **Run speed test**. The menu stays open and shows the progress. The result comes after 5 to 30 seconds, and then the row counts down from 60.
+
+10. Turn on **Options → Show throughput in menu bar**. The rates appear in the menu bar. Turn off **Show notifications**. Now you cannot choose **Show weak Wi-Fi notifications**. Turn notifications on again.
+
+11. Run this command in the first window. Open and close the menu quickly 20 times. The number is never above 1. Close the menu for good, and it is 0 within a second. Stop the command with Control-C.
+
+    ```bash
+    while sleep 0.2; do pgrep -x nettop | wc -l; done
+    ```
+
+12. Run this command for a minute with the menu closed. It prints nothing, because the website checks need no helper. Another program that uses `curl` would show here too.
+
+    ```bash
+    while sleep 0.2; do pgrep -lx curl; done
+    ```
+
+### Wi-Fi
+
+13. Switch Wi-Fi off. The Wi-Fi row says **Off** at once, and the first row says that Wi-Fi is off. Wait a minute. No notification comes. Switch Wi-Fi on again. Within a few seconds the rating and the latency are back. The log does not repeat warnings with `[icmp]`.
+
+14. Walk from one access point of your network to another. If there is only one, walk away until the Wi-Fi row shows another band. The log has one line for each roam. The score and the peak do not start again.
+
+15. Run `sudo killall airportd`. Wi-Fi can drop for a moment. The log has a line with `[wifi]` about the connection to the service, and the Wi-Fi row goes on.
+
+### Settings of the network
+
+These checks change settings of macOS. Each one ends with the command that puts the setting back. The service may have another name than `Wi-Fi`. `networksetup -listallnetworkservices` shows it. If a command asks for an administrator, put `sudo` in front of it.
+
+16. Look at your present settings and write them down. If you use IPv6, DNS or proxy settings of your own, put back those and not the ones below.
+
+    ```bash
+    networksetup -getinfo Wi-Fi
+    networksetup -getdnsservers Wi-Fi
+    networksetup -getwebproxy Wi-Fi
+    networksetup -getsecurewebproxy Wi-Fi
+    networksetup -getautoproxyurl Wi-Fi
+    ```
+
+17. Run `networksetup -setv6off Wi-Fi`. In the log, the IPv6 checks say `FAIL(no IPv6 route,0.00s)`, and the IPv4 checks stay `ok`. The menu shows no warning. Then run `networksetup -setv6automatic Wi-Fi`.
+
+18. Run `networksetup -setdnsservers Wi-Fi 192.0.2.1`. That server never answers. The website checks fail within 8 seconds with `unresolved DNS` or `timed out`. If both sites say `unresolved DNS`, the menu names DNS as the fault within about 20 seconds. Then run `networksetup -setdnsservers Wi-Fi Empty`. The score comes back within half a minute.
+
+19. Set a proxy that does not work, and run the loop from check 12 again for a minute. Browsers now fail. All checks in the log stay `ok`, and the loop shows `curl`.
+
+    ```bash
+    networksetup -setwebproxy Wi-Fi 127.0.0.1 9
+    networksetup -setsecurewebproxy Wi-Fi 127.0.0.1 9
+    ```
+
+    Switch both off. The checks stay `ok`, and `curl` is gone.
+
+    ```bash
+    networksetup -setwebproxystate Wi-Fi off
+    networksetup -setsecurewebproxystate Wi-Fi off
+    ```
+
+20. Repeat this with a proxy script, which you set with `networksetup -setautoproxyurl Wi-Fi http://127.0.0.1:9/proxy.pac`. The result is the same. Then run `networksetup -setautoproxystate Wi-Fi off`.
+
+21. If you have iCloud Private Relay, switch it on. All checks stay `ok`. If the loop shows `curl` every 15 seconds, write that down. The result is right, but each of these checks costs a process.
+
+22. Imitate a login page. The log says `portal portal` within half a minute. The score stays, because websites still load.
+
+    ```bash
+    mkdir -p /tmp/portal && echo "Please sign in" > /tmp/portal/hotspot-detect.html
+    printf '127.0.0.1 captive.apple.com\n::1 captive.apple.com\n' | sudo tee -a /etc/hosts
+    sudo python3 -m http.server 80 --bind 127.0.0.1 --directory /tmp/portal
+    ```
+
+    Stop the server with Control-C and remove both lines. The log says `portal internet` again.
+
+    ```bash
+    sudo sed -i '' '/captive.apple.com/d' /etc/hosts
+    ```
+
+    A hotel or a cafe shows the real case. Join its network and do not sign in. No website line says `ok`, the first row asks you to sign in, and after two minutes one **Login needed** comes. After you sign in, **Back online** follows.
+
+### An outage
+
+23. Quit Beacon, run `make run` and wait a minute. Beacon then forgets the outages of the earlier checks, which would delay the next notification.
+
+24. Unplug the internet side of the router, so that Wi-Fi stays connected. Note the time. Within about 30 seconds the score is 0%, and the first row says that the internet connection is down. The row of the router stays good. Within a minute one **No internet connection** comes.
+
+25. Plug the cable in again. About 20 seconds after the internet works, **Back online** takes the place of the first notification. The log has the start and the end of the outage.
+
+26. Click the notification. The history window opens in front. The last hour shows a shaded outage that starts when you unplugged the cable, not when the notification came.
+
+27. Quit Beacon from its menu, and click the notification in Notification Center again. Beacon starts and opens the history window. If the notification is gone, repeat checks 23 to 25 first.
+
+28. Open **System Settings → Notifications** and block Beacon. Open the menu. **Options** has the row **Notifications are blocked in System Settings…**, and a click opens that page. Allow Beacon again. When you open the menu the next time, the row is gone.
+
+### The history window
+
+29. Make another app active, and choose **History…** in the menu. The window is in front, and Command-W closes it. Open it again.
+
+30. Move the pointer over the charts. The upright line stands at the same time in all three, on a bend of the lines.
+
+31. Compare light and dark mode, and a small and a large window. No text is cut off.
+
+32. Close the window. In Activity Monitor, Beacon uses no more processor time than before.
+
+### Battery, sleep and App Nap
+
+33. Unplug the charger and close the menu. After about 20 seconds without trouble, Beacon probes more slowly. The next full `summary` line counts about 6 replies for each ping target instead of 20. Plug the charger in and switch on Low Power Mode. The result is the same. Switch it off again.
+
+34. Switch Wi-Fi off for a minute, and close the lid for ten. No notification comes, also not after you open the lid and switch Wi-Fi on. The latency comes back within seconds. The history shows a gap and no outage.
+
+35. Put another app in full screen for ten minutes. In Activity Monitor, tab **Energy**, the column **App Nap** says No for Beacon. The log has a `summary` line for every minute, with the usual number of replies.
+
+### After a rebuild
+
+36. Quit Beacon and run `make run ARCHS=$(uname -m)`. This makes an app with another ad hoc signature. Write down which permissions macOS asks for again, and whether notifications still come. [Code signing](#code-signing) has the remedy.
+
+### Processor time
+
+37. Compare Beacon with the original NetMenu. The goal is at most half of its processor time. The last commit of NetMenu is part of this repository.
+
+    ```bash
+    git worktree add ../netmenu c6a9bd0
+    make -C ../netmenu app ARCHS=$(uname -m)
+    ```
+
+    Quit Beacon, keep the charger connected and leave the menu closed. Run one app at a time, because each ping socket also receives the replies of the other app. Let each run for an hour on the same network, while the Mac does the same work or none. NetMenu asks for its own permissions. Allow them too.
+
+    ```bash
+    open ../netmenu/NetMenu.app && caffeinate -i -t 3700
+    grep heartbeat ~/Library/Logs/NetMenu/NetMenu.log | tail -n 1
+    ```
+
+    Quit NetMenu, and do the same with Beacon.
+
+    ```bash
+    open Beacon.app && caffeinate -i -t 3700
+    grep heartbeat ~/Library/Logs/Beacon/Beacon.log | tail -n 1
+    ```
+
+    In both lines, add the percentages after `cpu` and `helpers_cpu`. The sum for Beacon is at most half of the sum for NetMenu. If you can, let Beacon run overnight. The values of `fds`, `threads` and `footprint` in its heartbeat lines then stay level.
+
+    Remove the copy of NetMenu when you are done. Its records are in `~/Library/Logs/NetMenu` and `~/Library/Application Support/NetMenu`.
+
+    ```bash
+    git worktree remove --force ../netmenu
+    ```
 
 ## Code signing
 
-Builds are signed ad hoc by default (`SIGN_ID=-`). Changes to an ad-hoc signature can invalidate macOS permission grants and cause Location or Local Network prompts to return. Use a stable signing identity to keep the app's identity consistent across rebuilds:
+Builds are signed ad hoc by default (`SIGN_ID=-`). macOS ties the permissions of an app to its signature, and an ad hoc signature changes with every build. macOS can therefore ask for Location, Local Network or Notifications again. An identity of your own keeps the signature stable:
 
 1. Open **Keychain Access → Certificate Assistant → Create a Certificate**.
 2. Name it `beacon-selfsign` and set the type to **Code Signing**.

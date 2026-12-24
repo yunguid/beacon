@@ -1,83 +1,123 @@
 # Working on Beacon
 
-Notes for coding agents. Beacon is a macOS menu-bar network monitor: one Swift target, no dependencies, built with a Makefile. It started from [NetMenu](https://github.com/SokolskyNikita/mac-net-monitor-toolbar) and keeps its history and MIT notice.
+Notes for coding agents. Beacon is a menu bar app for macOS that monitors Wi-Fi and network access. It is one Swift target without dependencies, built with a Makefile. It started from [NetMenu](https://github.com/SokolskyNikita/mac-net-monitor-toolbar) and keeps its history and MIT notice.
 
-Almost everything here is guidance with its reason attached, not law. If a reason no longer holds, or you see a better approach, propose the change and say which reason you are setting aside. The only firm items are in [Ask the owner first](#ask-the-owner-first).
+Almost everything here is guidance with its reason attached, not law. If a reason no longer holds, or you see a better way, propose the change and say which reason you set aside. The only firm items are in [Ask the owner first](#ask-the-owner-first).
+
+Two goals decide most questions: low cost in the background, and correct behavior for weeks without a restart.
 
 ## Commands
 
 | Command | Use |
 | --- | --- |
-| `make test` | Swift Testing suites. Needs no internet. About 30 seconds. |
-| `make test-build` | Tests for the build scripts. |
-| `make app` | Build and sign `Beacon.app` (universal, ad hoc). |
-| `make check` | One real probe cycle through the CLI. Uses the network. |
-| `make dist` | Release zip. |
+| `make test` | Swift Testing suites. Needs no internet. |
+| `make test-build` | Tests for the build scripts |
+| `make app` | Build and sign `Beacon.app` (universal, ad hoc) |
+| `make check` | One real round of probes on the command line. Uses the internet. |
+| `make dist` | Release zip |
 
-Running `make test` after a change under `Sources/` or `Tests/` is the cheapest way to catch a regression. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the rest.
+`make test` after a change under `Sources/` or `Tests/` is the cheapest way to catch a regression. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the rest.
 
 ## Where things are
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): which component owns what.
-- [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): what every probe and number means. Worth reading the relevant section before changing a probe.
-- `Sources/Beacon/Support/Configuration.swift`: the tunables.
-- The header comment of `Sources/Beacon/Monitoring/latency.swift` lists the real hotel and in-flight networks that shaped the probe rules.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): which component owns what, and why single parts are built as they are.
+- [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): what every probe and number means. Read the section before you change a probe.
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#configuration): the types with all limits and intervals, and their files.
+- `Sources/Beacon/Shared/`: the types that several parts agree on.
+- The header comment of `Monitoring/latency.swift` lists the real hotel and in-flight networks that shaped the probe rules.
+
+| If you change | Start in |
+| --- | --- |
+| How often something runs | `Shared/ActivityLevel.swift`, `Support/wakeschedule.swift`, `Monitoring/liveprobes.swift` |
+| Pings, website checks, login page check | `Monitoring/latency.swift`, `icmp.swift`, `httpmessage.swift` |
+| The score | `Monitoring/health.swift`, `livehealth.swift`, `localhealth.swift` |
+| Wi-Fi readings and roams | `Monitoring/wifisource.swift`, `wifimonitor.swift`, `wifireadout.swift` |
+| The place of a problem | `Monitoring/faultfinder.swift` |
+| What becomes an outage, a history point or an alert | `Monitoring/connectionwatch.swift`, `alertpolicy.swift` |
+| History files and queries | `Support/historystore.swift`, `historyaccumulator.swift` |
+| The history window | `UI/historymodel.swift` for rules and texts, `historywindow.swift` for drawing |
+| Menu rows and the menu bar item | `UI/menureadout.swift`, `UI/statusbar.swift`, `App/beacon.swift` |
 
 ## Ask the owner first
 
 These affect other people or cannot be undone, so they are the owner's call each time:
 
-- **Publishing a release.**
-- **Anything that changes what users must trust.** Examples: a change to how releases are signed, or a new permission prompt.
+- Publishing a release.
+- Anything that changes what users must trust. Examples are a change to how releases are signed and a new permission prompt.
 
 ## Current design decisions and why
 
-Each of these was chosen because of a specific failure. They can change, but a change should answer the reason given.
+Each of these answers a specific failure. They can change, but a change should answer the reason given.
 
-- **Website checks fetch ordinary pages on ordinary hosts**, not dedicated connectivity-check pages such as `generate_204`, `captive.apple.com` or `detectportal.firefox.com`. Reason: a network can allowlist those pages while blocking everything else, and the app would then report working internet. The test `portalAndAllowlistedConnectivityPagesAreRejected` records this. Their small size makes them tempting; weigh that against this reason before proposing them.
-- **Checks verify the response body, not the connection.** Reason: portals and in-flight proxies answer TCP and TLS handshakes, redirects and bare 200s locally. For the same reason a bare connect time is not shown as latency.
-- **A probe the Mac could not run is `unmeasured`, not lost.** Reason: a helper that failed to launch or a check cut off by its own deadline says nothing about the network, and counting it would blame the connection for a local fault.
-- **Each website check opens a fresh connection with proxies bypassed.** Reason: reused connections, cached sessions and system proxies can succeed when new connections cannot. This is the main thing to weigh before moving checks off `curl`.
-- **Probes are spread across operators.** One ping address each for Cloudflare, OpenDNS, Google and Quad9, plus `google.com` by name, and website checks on Fastly and Google. Reason: one operator's trouble should cost one target, not look like a bad connection.
-- **Tunables live in `Configuration.swift`.** Reason: tests override a section instead of patching call sites.
+### What Beacon measures
+
+- Website checks fetch ordinary pages on ordinary hosts, not pages made for connectivity checks such as `generate_204`, `captive.apple.com` or `detectportal.firefox.com`. A network can allow those pages and block everything else, and the app would then report working internet. The test `portalAndAllowlistedConnectivityPagesAreRejected` records this.
+- Checks verify the content of the reply and not the connection. Login pages and in-flight proxies answer TCP and TLS handshakes, redirects and bare 200s themselves. A bare connect time is not shown as latency for the same reason.
+- A probe that the Mac could not run is `unmeasured`, not lost. A helper that did not start says nothing about the network. In the same way a missing value is nil. It is never shown or stored as zero, and never counts as good or bad.
+- Each website check opens a fresh connection without a proxy. A connection that was used before, a cached session or a system proxy can work when a new connection cannot. `httpmessage.swift` keeps these rules for the website and login page checks. `curl` does it for a Mac with a proxy, because Network.framework may use that proxy.
+- Probes are spread over operators: one ping address each for Cloudflare, OpenDNS, Google and Quad9, `google.com` by name, and websites on Fastly and Google. Trouble at one operator should cost one target.
+- A move to another access point of the same named network is not a new network. Beacon should show what a roam costs, and a reset would hide exactly that.
+
+### What it costs
+
+- Every repeated job takes its interval from `Configuration.activity` and runs from the one `WakeClock`. A second timer would wake the Mac again and undo the saving.
+- `nettop` runs only while the menu is open, because it reads the counters of every socket on the Mac.
+- Starting a process for each check was one of the two largest costs in the background. Prefer work inside the app to a helper process.
+- Rows of the menu are updated only while it is open.
+
+### Where decisions live
+
+- Rules are in files that import only Foundation, and get the time as a value. Tests can then play a day in milliseconds, also on Linux. Files that need AppKit, Network.framework or UserNotifications stay thin, because nothing tests them well.
+- The reports for the internet and the router are computed once for each event. The menu, the fault finder, the history and the alerts share them, so they never contradict each other. One rule decides whether the internet is down.
+- Notifications say too little rather than too much. People switch off an app that warns too often. A new alert needs a timeline in `AlertPolicyTests` that shows how often it comes on a bad day.
+- Limits live in `Configuration`, so that tests replace a section instead of call sites. A type gets its section as a parameter.
 
 ## Known pitfalls
 
 Facts about the platform that have cost time before:
 
-- `system_profiler SPAirPortDataType` can trigger Wi-Fi scans. The app reads Wi-Fi details through CoreWLAN and `ipconfig` instead.
-- `nettop` busy-spins when its stdin reaches EOF, so its stdin pipe is kept open for the whole run.
-- A lost ping is not recorded as lost until its 8-second timeout. Logic that asks whether pings still answer goes wrong if it looks at the newest recorded result; anchoring on when the ping was sent avoids that.
-- The app runs for weeks. `runProcess` gives a helper a deadline, reaps it and closes its pipes, and long-running loops are wrapped in `autoreleasepool`, because Foundation objects otherwise pile up on queues that never return.
-- `/bin/sh` re-executes itself as another shell just after launch, which breaks tests that depend on process identity. `/bin/bash` does not.
-- Swift Testing's `#expect` cannot wrap a call to a mutating method; assign the result first.
+- `system_profiler SPAirPortDataType` can start a Wi-Fi scan. The app uses CoreWLAN and `ipconfig` instead.
+- CoreWLAN answers a failed request with an empty value, and with “off” when asked whether Wi-Fi is on. Do not take either as a fact.
+- The SDK of the build machine can be older than the Mac. Map CoreWLAN enums by raw value.
+- `nettop` spins when its stdin reaches the end. Its stdin pipe therefore stays open for the whole run.
+- A lost ping is recorded as lost only after its timeout of 8 seconds. Logic that asks whether pings still answer goes wrong if it looks at the newest result. Look at when the ping was sent.
+- Network.framework does not fail when it cannot connect. It waits for the network to change. Treat waiting as the result.
+- The main queue runs while a menu is open, but never inside one of its own blocks. If you open a menu or a modal window from a main-queue block or from the handler of `WakeClock`, all monitoring stops until it closes. `RunLoop.main.perform(inModes:block:)` has no such limit.
+- `UNUserNotificationCenter.current()` ends the process if there is no app bundle, as in tests and in the command line modes.
+- Swift Charts on macOS 27 loses lines whose points share an identifier, and conditions inside a `Chart` could crash.
+- The app runs for weeks. `runProcess` gives a helper a deadline, reaps it and closes its pipes. Long loops are wrapped in `autoreleasepool`, because Foundation objects otherwise pile up on queues that never return.
+- `/bin/sh` starts itself again as another shell just after launch, which breaks tests that depend on the identity of a process. `/bin/bash` does not.
+- `#expect` of Swift Testing cannot wrap a call to a mutating method. Assign the result first.
 
 ## Design
 
-SOLID is a useful guide here, applied in proportion to an app this size:
+SOLID is a useful guide here, in proportion to an app of this size:
 
-- Scoring, scheduling, event encoding and file storage are kept independently changeable. New calculations usually belong in the owning component, not in `AppDelegate`.
-- Measurement algorithms take data, and schedulers take network operations through `LiveProbes.Transport` and `SpeedTransport`. A new mechanism added behind those can be replaced in tests.
-- Exhaustive `switch` over protocol and outcome enums makes a new case force a review.
-- A protocol or package is worth adding when a second consumer needs it, not before.
+- Scoring, scheduling, encoding and file storage can change independently. A new calculation usually belongs in the component that owns it, not in `AppDelegate`.
+- Calculations take data. Schedulers take network operations through `LiveProbes.Transport` and `SpeedTransport`, so tests can replace them.
+- An exhaustive `switch` over protocols and outcomes makes a new case force a review.
+- Add a protocol or a package when a second consumer needs it, not before.
 
 ## Tests
 
-- The suite runs without the internet, with I/O replaced through the transport closures. A test that needs a real network is better as a manual check.
-- Waiting for the event a test depends on is more reliable than a fixed sleep, which tends to pass alone and fail when the whole suite runs in parallel.
-- It is worth checking that a new test fails when its fix is reverted. A test that passes either way has happened here.
+- The suite runs without the internet. A test that needs a real network is better as a check by hand in [the list for a real Mac](docs/DEVELOPMENT.md#checks-on-a-real-mac).
+- Wait for the event that a test depends on. A fixed sleep tends to pass alone and fail when the whole suite runs in parallel.
+- Check that a new test fails when its fix is reverted. A test that passes either way has happened here.
 
 ## Keeping the docs true
 
-The docs are meant to match the code line by line. To keep them that way, a behaviour change usually needs a doc change:
+The docs should match the code line by line, so a change in behavior usually needs a change there. Each thing is said once, in one place, and the others link to it:
 
-- Probe or scoring behaviour: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md), and [docs/USER-GUIDE.md](docs/USER-GUIDE.md) if the menu wording changes.
-- A stats field or log line: [docs/LOGS.md](docs/LOGS.md). Old entries stay in users' files, so it helps to say what older ones contained.
-- Scoring calibration: `HealthConfig.model` identifies the model in the stats file, so a recalibration should change it.
+- What the user sees and does: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
+- Rules and reasons of probes, scores, history and notifications: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+- A field or a log line: [docs/LOGS.md](docs/LOGS.md). Old entries stay in the files of users, so say what older ones contained.
+- The calibration of the score: `HealthConfig.model` names the model in the stats file, so a new calibration should change it.
+
+The style is short sentences in plain English, with one idea each. There are no em dashes and no semicolons in prose.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` builds and tests pull requests on GitHub's Mac runners, on two macOS versions. A Linux session cannot build the app: say that a change is unbuilt until this check passes. A job that ends with "not acquired by Runner" says nothing about the code, because GitHub had no free Mac.
+`.github/workflows/ci.yml` builds and tests pull requests on the Mac runners of GitHub, on two macOS versions. A Linux session cannot build the app. Say that a change is unbuilt until this check passes. A job that ends with "not acquired by Runner" says nothing about the code, because GitHub had no free Mac.
 
 ## The repository is public
 
@@ -86,22 +126,18 @@ Everything that is pushed can be read and copied by anyone, and the full history
 - keys, tokens and passwords
 - the owner's name, email address, home folder path and device names, also in the author and committer fields
 - network names, router addresses and hardware addresses of real networks
-- log files and stats files from a real Mac
+- log files, stats files and history files from a real Mac
 
 Test data uses invented names and addresses.
 
 ## Working in parallel
 
 - `Sources/Beacon/Shared/` holds the types that the parts agree on. Changing one affects every open branch, so propose it before you do it.
-- `App/beacon.swift` connects everything. Only the integration change edits it. Put new behavior in its own file with a small entry point that integration can call.
+- `App/beacon.swift` connects everything. Only the integration change edits it. Put new behavior in its own file, with a small entry point that integration can call.
 - `SampleHistory` is invented data for tests and UI work. The shipped menu must not show it.
-- Read intervals from `Configuration.activity`, so that background cost stays in one place.
 
 ## Checking a change in the real app
 
-Tests don't cover the running app. After a change to probes or logging, it helps to run the build and read:
+Tests do not cover the running app. After a change to probes or logging, run the build and read [the files that it writes](docs/LOGS.md). `Beacon.log` has the probe results, a summary line a minute, warnings and errors.
 
-- `~/Library/Logs/Beacon/Beacon.log`: probe results, one summary line a minute, warnings and errors.
-- `~/Library/Application Support/Beacon/stats.jsonl`: one JSON line a minute.
-
-Most failure paths need a network you won't have, such as a captive portal, an IPv4-only link or a broken resolver. Say plainly what you could not exercise.
+Most failure paths need a network that you do not have, such as a login page, an IPv4-only link or a broken resolver. The [list for a real Mac](docs/DEVELOPMENT.md#checks-on-a-real-mac) imitates several of them. Say plainly what you could not exercise.

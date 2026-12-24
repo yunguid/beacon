@@ -343,7 +343,7 @@ A measurement in which the interfaces moved bytes but no app did counts as faile
 The traffic of a process counts for the app that started it. Beacon follows the chain of parents, so `ChatGPT → shell → curl` counts for ChatGPT. Helpers inside an app count for the outermost app.
 
 - The chain is read once a second and kept only for the current measurement, also for parents that have ended. If a process ID is used again, nothing is attributed through it.
-- A process without an app is known by the path of its executable. If the path is unknown or the process ID was used again, name and ID stand for it, so each such process is an entry of its own.
+- A process without an app is known by the path of its executable. If the path is unknown or the process ID was used again, name and ID stand for it. Each such process is then an entry of its own.
 - Apps are added up by their path and never by their name. Known apps get a short name, such as Chrome, VS Code or Teams.
 - Beacon can miss a process that lives for a very short time. A VPN, a proxy or a shared service can appear as the owner of traffic.
 - The helpers that Beacon runs count for Beacon, such as `curl` for some of its checks.
@@ -369,7 +369,7 @@ The speed test measures download and upload against Cloudflare (`speed.cloudflar
 | Very fast links (at least 150 Mbps when a direction reaches its limit) | Grows once for each direction, to 40 MB download and 64 MB in total |
 | Low Data Mode or a metered network such as an iPhone hotspot | 8 MB, never grows |
 
-Every request reserves its full size before it starts, and nothing is given back. The payload can therefore never exceed the budget. HTTP and TLS add about 1 to 3%. If a direction runs out of data while the second half of the measurement is more than 10% faster than the first, the result is a lower limit and shows with `≥`.
+Every request reserves its full size before it starts, and nothing is given back. The payload can therefore never exceed the budget. HTTP and TLS add about 1 to 3%. A direction can run out of data while its rate still rises. If the second half of the measurement is more than 10% faster than the first, the result is a lower limit and shows with `≥`.
 
 - If one direction fails, the result of the other stays as a **Partial test**, and the menu names the failure, such as **upload: timed out**.
 - A change of network stops the test and marks it as failed. Beacon sees a change of the network path at once, and a new name or router on the same path within about 15 seconds. The stats file still gets the event. Its rates must not be read as results for the first network.
@@ -409,7 +409,7 @@ A range with very many gaps and outages gets longer points, because [merging](AR
 - Up to a minute without readings at either end of the range is no gap, because the newest readings are not stored yet.
 - The median latency weighs each point by its length. The weakest signal is the lowest single reading, not the lowest average.
 
-An outage can begin before the range. If the range begins with bad readings, or if its first outage event is an end, the window looks up to 30 days back for the start. Only the part inside the range counts.
+An outage can begin before the range. The window looks up to 30 days back for its start if the range begins with bad readings, or if its first outage event is an end. Only the part inside the range counts.
 
 The end of an outage is missing while it goes on. It stays missing if Beacon was closed or the Mac was switched off before the end. The readings then decide:
 
