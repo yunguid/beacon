@@ -1,0 +1,50 @@
+#!/bin/bash
+# When does macOS show its question about Location? Temporary.
+sed '/^say "this Mac"/,$d' try/look.sh > /tmp/common.sh; source /tmp/common.sh # bash 3.2 cannot source a pipe
+sed -n '/^daemon=/,/^sudo -u _locationd/p' try/location.sh > /tmp/services.sh; source /tmp/services.sh
+swiftc -O try/loctest.swift -o /tmp/loctest || exit 1
+touch /tmp/loctest.log
+started=$(date "+%Y-%m-%d %H:%M:%S")
+
+one() { # mode, options of codesign
+  local app="/tmp/t/$1.app" n shown
+  mkdir -p "$app/Contents/MacOS"; cp /tmp/loctest "$app/Contents/MacOS/loctest"
+  local agent=false; case "$1" in agent*) agent=true ;; esac
+  cat > "$app/Contents/Info.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.yunguid.loctest.$1</string><key>CFBundleName</key><string>$1</string>
+<key>CFBundleExecutable</key><string>loctest</string><key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string><key>LSUIElement</key><$agent/><key>Mode</key><string>$1</string>
+<key>NSLocationUsageDescription</key><string>A test.</string></dict></plist>
+P
+  codesign --force $2 --sign - "$app" 2>/dev/null
+  open "$app"; sleep 6
+  shown=$($ui windows | grep -v -E "Dock|Wallpaper|Window Server|Control Cent|Spotlight|Finder" | head -n 4)
+  echo "RESULT $1 $2: ${shown:-no question}"
+  if [ -n "$shown" ]; then screen "loc-$1"; $ui press "Allow" "Allow While Using App" "Allow Once" "OK"; sleep 1.5; fi
+  pkill -x loctest; sleep 0.7
+}
+sudo killall usernoted 2>/dev/null
+one regular-request
+one agent-request
+one agent-activate-request
+one agent-activate-request-later
+one agent-update
+one agent-request-update
+one agent-always
+one regular-request-hardened "--options runtime"
+one regular-request-hardened-entitled "--options runtime --entitlements Resources/Beacon.entitlements"
+cat /tmp/loctest.log
+
+say "Beacon, and then a click on its menu"
+rm -f "$log"; open Beacon.app; sleep 7
+$ui press "Allow" "OK"; sleep 2; $ui press "Allow" "OK"; sleep 1
+$ui windows | grep -v -E "Dock|Wallpaper|Window Server|Control Cent|Spotlight|Finder" | head -n 5
+menu_opens 3; $ui windows | grep -v -E "Dock|Wallpaper|Window Server|Control Cent|Spotlight|Finder" | head -n 5; screen beacon-menu; escape
+$ui press "Allow" "OK"; sleep 1
+grep -E "location access|permission" "$log" | sed 's/^/LOG /'
+say "what locationd says"
+sudo plutil -p /var/db/locationd/clients.plist | grep -E "loctest|beacon|Authori|Prompt|Hardened|Entitle" | cut -c1-200 | head -n 70
+log show --start "$started" --style compact --predicate '(process == "locationd" OR process == "CoreLocationAgent") AND (eventMessage CONTAINS[c] "loctest" OR eventMessage CONTAINS[c] "yunguid" OR eventMessage CONTAINS[c] "prompt")' 2>/dev/null | cut -c1-520 | grep -i -E "prompt|entitl|authoriz|dialog|refus|not in use|hardened" | awk '!seen[substr($0, 40, 200)]++' | head -n 60
+pkill -TERM -x Beacon
+exit 0

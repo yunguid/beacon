@@ -123,3 +123,19 @@ jobs:
       - run: swiftc -O try/ui.swift -o /tmp/ui
       - run: bash try/location.sh
         timeout-minutes: 8
+  loctest:
+    if: contains(github.event.head_commit.message, '[loctest]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make app ARCHS=arm64
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/loctest.sh
+        timeout-minutes: 8
