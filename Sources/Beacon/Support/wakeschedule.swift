@@ -137,3 +137,21 @@ final class WakeClock {
         timer.schedule(deadline: .now() + wait, leeway: .milliseconds(Int(wait * leewayShare * 1000)))
     }
 }
+
+/// Whether the Mac should save energy, from what macOS reports about its power supply. Apart from
+/// `PowerMonitor` so that the rules can be tested without a battery.
+struct PowerState {
+    /// The name IOKit gives the battery (`kIOPMBatteryPowerKey`).
+    static let battery = "Battery Power"
+
+    /// Low Power Mode counts as battery, because the person asked the Mac to save energy. A Mac
+    /// without a battery names another source, or none.
+    private(set) var onBattery = false
+
+    /// Returns whether `onBattery` changed.
+    mutating func update(source: String?, lowPowerMode: Bool) -> Bool {
+        let before = onBattery
+        onBattery = lowPowerMode || source == Self.battery
+        return onBattery != before
+    }
+}

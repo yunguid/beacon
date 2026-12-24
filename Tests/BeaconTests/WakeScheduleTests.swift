@@ -168,3 +168,29 @@ import Testing
         #expect(released == nil, "The timer's own handler must not keep the clock alive")
     }
 }
+
+@Suite struct PowerStateTests {
+    @Test func onlyTheBatteryAndLowPowerModeSaveEnergy() {
+        // What IOKit reports with a charger, with a UPS, and when it cannot tell.
+        for source in ["AC Power", "UPS Power", nil] {
+            var state = PowerState()
+            _ = state.update(source: source, lowPowerMode: false)
+            #expect(!state.onBattery)
+            _ = state.update(source: source, lowPowerMode: true)
+            #expect(state.onBattery)
+        }
+        var state = PowerState()
+        _ = state.update(source: "Battery Power", lowPowerMode: false)
+        #expect(state.onBattery)
+    }
+
+    @Test func reportsOnlyRealChanges() {
+        var state = PowerState()
+        let readings: [(source: String, lowPowerMode: Bool)] = [
+            ("AC Power", false), ("Battery Power", false), ("Battery Power", false), ("Battery Power", true),
+            ("AC Power", true), ("AC Power", false)]
+        let changes = readings.map { state.update(source: $0.source, lowPowerMode: $0.lowPowerMode) }
+        #expect(changes == [false, true, false, false, false, true])
+        #expect(!state.onBattery)
+    }
+}
