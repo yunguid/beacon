@@ -70,7 +70,7 @@ Trouble brings probing back to full speed. These are the signs:
 | --- | --- |
 | A new network, a wake, the end of a speed test, or a switch between IPv4 and IPv6 pings | 17 seconds, enough for the first score |
 | The last IPv4 website round failed | Until a round succeeds, or 30 seconds without a new result |
-| Websites work again after a failure | 60 seconds, so that the failure leaves the score as soon as on power |
+| Nothing got through, for example no website loaded | 60 seconds from the last such moment, so that it leaves the score as soon as on power |
 | A login page | Until the check finds the internet, or 15 seconds without a new result |
 | A ping, router probe or HTTPS reading failed, and the same target had answered within the last minute | 15 seconds |
 | A reply so slow or uneven that it causes a [warning](#recent-trouble-and-reconnects) | 15 seconds |

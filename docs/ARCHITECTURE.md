@@ -73,7 +73,7 @@ The enums for protocols and outcomes are used in exhaustive switches on purpose.
 
 ## Website checks
 
-[HOW-IT-WORKS](HOW-IT-WORKS.md#website-checks) has the rules of a check. `httpmessage.swift` holds the request text, the reply parser, the deadline and the meaning of every error. `httpfetch.swift` holds what needs Network.framework, and decides nothing.
+[HOW-IT-WORKS](HOW-IT-WORKS.md#website-checks) has the rules of a check. `httpmessage.swift` holds the request text, the reply parser, the deadline and the meaning of every error. `httpfetch.swift` holds what needs Network.framework or the DNS service of macOS, and decides nothing.
 
 The HTTPS fallback over IPv4 and the speed test use URLSession. These checks do not, because it cannot force IPv4 or IPv6 and may reuse a connection. No entitlement and no `Info.plist` key is needed. App Transport Security does not cover Network.framework, so plain HTTP to `captive.apple.com` is allowed.
 
