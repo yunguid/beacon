@@ -57,9 +57,8 @@ final class ProbeSimulation {
     private var schedule: WakeSchedule
     private var lastResult: String?
     private var running: [(at: TimeInterval, finish: () -> Void)] = []
-    /// How long the job that runs now takes on the simulated clock. Website checks set it from
-    /// their own threads.
-    private let duration = Locked<TimeInterval>(0)
+    /// How long the job that runs now takes on the simulated clock.
+    private var duration: TimeInterval = 0
     private var probes: LiveProbes!
     var trouble: Bool { probes.trouble }
 
@@ -116,10 +115,10 @@ final class ProbeSimulation {
             }
         })
         probes = LiveProbes(transport: transport, clock: { [unowned self] in now }, worker: { [unowned self] job in
-            duration.set(0)
+            duration = 0
             let finish = job()
-            running.append((now + duration.value, finish))
-        })
+            running.append((now + duration, finish))
+        }, concurrently: { $0() })
         probes.receive = { [unowned self] _, event in receive(event) }
         probes.troubleChanged = { [unowned self] in
             if troubleChanges.last?.trouble != probes.trouble { troubleChanges.append((now, probes.trouble, lastResult)) }
@@ -128,7 +127,7 @@ final class ProbeSimulation {
         levelMayHaveChanged()
     }
 
-    private func takes(_ seconds: TimeInterval) { duration.mutate { $0 = max($0, seconds) } }
+    private func takes(_ seconds: TimeInterval) { duration = max(duration, seconds) }
 
     private func levelMayHaveChanged() {
         level = .current(menuOpen: false, trouble: probes.trouble, lasting: probes.troubleIsLasting, onBattery: onBattery)
@@ -214,8 +213,8 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
     return zip(late, late.dropFirst()).map { $1 - $0 }
 }
 
-/// One at a time, like every suite that uses the simulation: it blocks the thread of the test while a
-/// website round runs, see `onOwnThread`.
+/// One at a time, like every suite that uses the simulation: it keeps a core busy, and other tests
+/// measure real time.
 @Suite(.serialized) struct ProbeRhythmTests {
     private typealias Network = ProbeSimulation.Network
 

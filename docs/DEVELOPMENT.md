@@ -114,7 +114,7 @@ A reset of a tracker keeps its configuration. If you change the calibration of t
 
 ## Testing
 
-`make test` runs every suite. On the Macs of GitHub it takes about ten minutes. They have only three cores and run one test at a time:
+`make test` runs every suite. On the Macs of GitHub it takes about four minutes, with the build. They have only three cores and run one test at a time:
 
 ```bash
 make test SWIFT_TEST_FLAGS=--no-parallel
@@ -178,7 +178,7 @@ If something differs from the text, write down the number of the check, the time
 
 ### The first hour
 
-1. **The tests pass.** Get the code and run them. That can take ten minutes, and a history window may appear for a moment. If nothing happens for some minutes, stop with Control-C and use the flag from [Testing](#testing).
+1. **The tests pass.** Get the code and run them. That takes a few minutes, and a history window may appear for a moment. If nothing happens for some minutes, stop with Control-C and use the flag from [Testing](#testing).
 
    ```bash
    git clone https://github.com/yunguid/beacon.git

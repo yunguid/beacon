@@ -168,16 +168,20 @@ final class LiveProbes {
     }
     /// Runs a blocking job on a worker, then runs the closure it returns on the main thread.
     typealias Worker = (@escaping () -> () -> Void) -> Void
+    /// Starts one of several requests that run at the same time.
+    typealias Starter = (@escaping () -> Void) -> Void
 
     private let transport: Transport
     private let config: MonitoringConfig
     private let clock: () -> TimeInterval
     private let worker: Worker
-    /// Tests replace the clock and the worker together to run hours of probing at once.
+    private let concurrently: Starter
+    /// Tests replace the clock, the worker and the starter together to run hours of probing at once.
     init(transport: Transport = Transport(), config: MonitoringConfig = Configuration.monitoring,
-         clock: @escaping () -> TimeInterval = HealthTracker.now, worker: @escaping Worker = LiveProbes.background) {
+         clock: @escaping () -> TimeInterval = HealthTracker.now, worker: @escaping Worker = LiveProbes.background,
+         concurrently: @escaping Starter = LiveProbes.concurrently) {
         self.transport = transport; self.config = config
-        self.clock = clock; self.worker = worker
+        self.clock = clock; self.worker = worker; self.concurrently = concurrently
         signs = TroubleSigns(config: config)
         pace = config.probeInterval
     }
@@ -287,7 +291,7 @@ final class LiveProbes {
         if websites.start(at: now, interval: (webWorks && pingsWork ? healthyInterval : pace) - slack) {
             let round = websiteRound
             websiteRound += 1
-            let headStart = config.websiteHeadStart
+            let headStart = config.websiteHeadStart, concurrently = concurrently
             work({
                 let group = DispatchGroup(), results = Locked(IPWebsiteChecks())
                 let sites = Latency.InternetSite.allCases
@@ -297,8 +301,8 @@ final class LiveProbes {
                     let lead = (round + offset) % sites.count
                     let order = Array(sites[lead...] + sites[..<lead])
                     group.enter()
-                    DispatchQueue.global(qos: .utility).async {
-                        let checks = Self.staggeredChecks(order: order, headStart: headStart) { site in
+                    concurrently {
+                        let checks = Self.staggeredChecks(order: order, headStart: headStart, concurrently: concurrently) { site in
                             let check = self.transport.website(site, family)
                             var state = "ok", ms: Double? = check.seconds * 1000
                             switch check.outcome {
@@ -389,7 +393,7 @@ final class LiveProbes {
     /// which keeps a hung first site from delaying the verdict by its whole timeout. Returns
     /// once a site succeeds or all have finished; a failure verdict therefore still rests on
     /// every site. Results that arrive after a success are dropped.
-    static func staggeredChecks<Site>(order: [Site], headStart: TimeInterval,
+    static func staggeredChecks<Site>(order: [Site], headStart: TimeInterval, concurrently: Starter = LiveProbes.concurrently,
                                       check: @escaping (Site) -> Latency.InternetCheck)
         -> [(site: Site, check: Latency.InternetCheck)] {
         let finished = Locked<[(site: Site, check: Latency.InternetCheck)]>([])
@@ -398,7 +402,7 @@ final class LiveProbes {
         func start() {
             let site = order[started]
             started += 1
-            DispatchQueue.global(qos: .utility).async {
+            concurrently {
                 let result = autoreleasepool { check(site) }
                 finished.mutate { $0.append((site, result)) }
                 completion.signal()
@@ -435,6 +439,10 @@ final class LiveProbes {
             let result = operation()
             return { completion(result) }
         }
+    }
+
+    static func concurrently(_ request: @escaping () -> Void) {
+        DispatchQueue.global(qos: .utility).async(execute: request)
     }
 
     static func background(_ job: @escaping () -> () -> Void) {
