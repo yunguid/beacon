@@ -116,13 +116,9 @@ A reset of a tracker keeps its configuration. If you change the calibration of t
 
 ## Testing
 
-`make test` runs every suite. On the Macs of GitHub it takes about four minutes, with the build. They have only three cores and run one test at a time:
+`make test` runs every suite, one test at a time. On the Macs of GitHub it takes about four minutes, with the build.
 
-```bash
-make test SWIFT_TEST_FLAGS=--no-parallel
-```
-
-Use the same flag on a Mac with few cores, or when the tests seem to hang. Some tests block a thread, and Swift runs tests on one thread for each core. While all of them are blocked, macOS starts no other work, and the tests wait for each other for ever.
+Do not run the whole suite in parallel. Some tests block a thread, and others measure real time. Swift runs tests on one thread for each core, so in parallel the tests hold each other up. On a Mac with few cores they can wait for each other for ever.
 
 `make test SWIFT_TEST_FLAGS="--filter FaultFinderTests"` runs a part of the tests. Never set `TEST_FLAGS`. The Makefile keeps the paths of Swift Testing in it.
 
@@ -136,7 +132,7 @@ The tests need local sockets and processes, so run them outside a strict sandbox
 
 `ProbeRhythmTests` run the real scheduler, router session, health trackers and timer rules on a simulated clock and network. `ConnectionWatchTests` and `AlertPolicyTests` play written timelines and compare the full list of outages and alerts. When you change a rule for notifications, add the timeline that shows why. `AppSamplingTests` run the whole life of `nettop` against a small script.
 
-Newer Command Line Tools keep a plugin of Swift Testing where the compiler does not look for it. `make test` passes that folder itself. If the compiler still misses `TestingMacros`, try `make test SWIFT_TEST_FLAGS="--build-system native"`.
+Newer Command Line Tools keep a plugin of Swift Testing where the compiler does not look for it. `make test` passes that folder itself. If the compiler still misses `TestingMacros`, try `make test SWIFT_TEST_FLAGS="--no-parallel --build-system native"`.
 
 ### Changing the fault finder
 
@@ -180,7 +176,7 @@ If something differs from the text, write down the number of the check, the time
 
 ### The first hour
 
-1. **The tests pass.** Get the code and run them. That takes a few minutes, and a history window may appear for a moment. If nothing happens for some minutes, stop with Control-C and use the flag from [Testing](#testing).
+1. **The tests pass.** Get the code and run them. That takes a few minutes, and a history window may appear for a moment.
 
    ```bash
    git clone https://github.com/yunguid/beacon.git

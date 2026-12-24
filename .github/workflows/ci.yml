@@ -27,10 +27,9 @@ jobs:
         with:
           persist-credentials: false
       - run: swift --version
-      # One test at a time. Many tests block a thread or measure real time, and these Macs have
-      # three cores, so a few such tests would hold up all others. The log names each test when it
-      # starts, so the last name belongs to a test that hangs.
-      - run: make test SWIFT_TEST_FLAGS=--no-parallel
+      # One test at a time, see the Makefile. The log names each test when it starts, so the last
+      # name belongs to a test that hangs.
+      - run: make test
         timeout-minutes: 15
       # Each step runs even if the one before it failed, so one run shows every problem.
       - run: make test-build
