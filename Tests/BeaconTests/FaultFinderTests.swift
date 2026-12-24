@@ -751,6 +751,17 @@ private struct Watch {
         }
     }
 
+    @Test func pingsThatWereLostBeforeTheEndOfAnOutageNameNothing() {
+        for (signal, routerLoss, place) in [(good, 0.0, FaultLocation.internet), (weak, 1, .wifi)] {
+            var watch = Watch.afterAHealthyMinute(signal)
+            watch.feed(input(signal, router: path(loss: routerLoss, ms: 5), internet: down()), for: 60)
+            // A ping counts as lost only after eight seconds, so the loss stays high for that long.
+            for second in 0..<8 { watch.feed(lossy(routerLoss * left(after: Double(second)), 1, signal)) }
+            for second in 0..<90 { watch.feed(lossy(routerLoss * left(after: Double(second + 8)), left(after: Double(second)), signal)) }
+            #expect(watch.places == [place, .unknown, .none], "\(watch.changes)")
+        }
+    }
+
     @Test func aPoorConnectionThatGoesDownIsPoorAgainAfterwards() {
         var watch = Watch.afterAHealthyMinute()
         watch.feed(lossy(0, 0.4), for: 60)
