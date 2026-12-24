@@ -1,6 +1,7 @@
 #!/bin/bash
 # A short second look at the speed test row, and at the length of an outage in the notification. Temporary.
-source <(sed '/^say "this Mac"/,$d' try/look.sh)
+sed '/^say "this Mac"/,$d' try/look.sh > /tmp/common.sh; source /tmp/common.sh # bash 3.2 cannot source a pipe
+type menu_picture > /dev/null || exit 1
 over() { local at; at=$($ui center Beacon "$1"); echo "$1 at ${at:-?}"; [ -n "$at" ] && $ui move $at; sleep 1.2; }
 
 say "start"; sw_vers
