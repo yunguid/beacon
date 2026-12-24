@@ -211,11 +211,12 @@ struct LiveHealthTracker {
                 result?.score = ipv6 == .reachable
                     ? max(1, Int((Double(score) / config.ipv6OnlyScoreDivisor).rounded())) : 0
             }
-            // Offline, names fail to resolve too; only a ping that still answers singles out DNS.
+            // Offline or with many lost packets, names fail to resolve too; only pings that still
+            // answer single out DNS.
             // The ping must have been sent after lookups began to fail: a lost ping is not known
             // to be lost for its whole timeout, so a reply from just before an outage proves nothing.
             // A site reached over IPv6 since then means names resolve again.
-            if lookups.dns, ipv6 != .reachable {
+            if lookups.dns, ipv6 != .reachable, (result?.loss ?? 0) < monitoring.lookupLoss {
                 let measured = freshIP.filter { $0.ipv4 != .unknown }
                 let failingSince = measured.reversed().prefix { $0.dns }.last?.at ?? lookups.at
                 result?.dnsFailing = samples.contains {

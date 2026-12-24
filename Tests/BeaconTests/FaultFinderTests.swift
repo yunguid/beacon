@@ -140,7 +140,7 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
              input: input(router: path(loss: 0.6, ms: 5), internet: down(loss: 0, ms: 20)),
              summary: "The internet connection is down. Restart the modem or ask your provider.",
              evidence: ["No website loads", "Internet loss 0%", "Router loss 60%", strong]),
-        Case(when: "names fail, and so do most pings", input: input(internet: down(loss: 0.6, ms: 20, dns: true)),
+        Case(when: "some pings still come back", input: input(internet: down(loss: 0.6, ms: 20)),
              summary: "The internet connection is down. Restart the modem or ask your provider.",
              evidence: ["No website loads", "Internet loss 60%", "Router loss 0%", strong]),
         Case(when: "a phone", input: input(type: NetType.tether, internet: down()),
@@ -214,7 +214,7 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
         Case(when: "the router is silent and websites are down", input: input(weak, router: path(loss: 0.8, ms: 5), internet: down()),
              summary: "The Wi-Fi signal is weak. Move closer to the router.",
              evidence: ["No website loads", "Internet loss 100%", "Router loss 80%", low]),
-        Case(when: "names fail because of the loss", input: input(weak, router: path(loss: 0.3, ms: 5), internet: down(loss: 0.3, ms: 20, dns: true)),
+        Case(when: "websites fail because of the loss", input: input(weak, router: path(loss: 0.3, ms: 5), internet: down(loss: 0.3, ms: 20)),
              summary: "The Wi-Fi signal is weak. Move closer to the router.",
              evidence: ["No website loads", "Internet loss 30%", "Router loss 30%", low]),
         Case(when: "VPN over Wi-Fi", input: input(weak, type: NetType.vpn, router: path(loss: 0.12, ms: 5), internet: path(loss: 0.14)),
@@ -343,8 +343,6 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
         #expect(row(input(router: path(loss: config.share - 0.001, ms: 5), internet: down())) == .downUnclear)
         #expect(row(input(router: path(loss: config.loss, ms: 5), internet: down())) == .downUnclear)
         #expect(row(input(router: path(loss: config.loss - 0.001, ms: 5), internet: down())) == .internetDown)
-        #expect(row(input(internet: down(loss: config.lookupLoss - 0.001, ms: 20, dns: true))) == .namesFail)
-        #expect(row(input(internet: down(loss: config.lookupLoss, ms: 20, dns: true))) == .internetDown)
     }
 
     @Test func delay() {
@@ -428,8 +426,7 @@ private func isSupported(_ place: FaultLocation, by i: DiagnosisInput) -> Bool {
         guard onWiFi else { return linkIsBad && !isVPN }
         guard let rssi = sample?.rssi else { return false }
         return linkIsBad && rssi >= -67 && sample?.noise.map { rssi - $0 >= 25 } != false
-    // Lookups are sent again, so with most of the pings back they do not all fail by chance.
-    case .dns: return isDown && i.internet.map { $0.dnsFailing && $0.loss < 0.1 } ?? false
+    case .dns: return isDown && i.internet?.dnsFailing == true
     case .internet:
         guard let internet = i.internet else { return false }
         if internet.ipv4Unavailable, internet.ipv6Reachable { return true }

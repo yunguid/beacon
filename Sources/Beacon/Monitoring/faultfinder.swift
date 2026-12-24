@@ -23,9 +23,6 @@ struct FaultFinderConfig: Equatable, Sendable {
     /// probe reads as 0.13. The router gets one probe where the internet gets five, so with a smaller
     /// value chance would decide too often. With a larger one the answer takes longer.
     var margin = 0.35
-    /// Loss from which on lookups can fail because their packets get lost. With less it is DNS that
-    /// fails: lookups are sent again after some seconds, and interruptions that long cost more pings.
-    var lookupLoss = 0.10
     /// The usual loss of the router is an average in which older loss counts half after this time.
     var ownLossHalfLife: TimeInterval = 180
     /// An answer must be the same for this long before the line changes. Outages show at once.
@@ -152,8 +149,8 @@ enum FaultFinder {
     private static func outage(_ input: DiagnosisInput, _ internet: HealthReport, _ lossSide: Side?, _ config: FaultFinderConfig) -> Row {
         // Websites load over IPv6 through the same link and router.
         if internet.ipv4Unavailable, internet.ipv6Reachable { return .onlyIPv6 }
-        // So do pings that still answer.
-        if internet.dnsFailing, internet.loss < config.lookupLoss { return .namesFail }
+        // So do the pings, if only the names fail.
+        if internet.dnsFailing { return .namesFail }
         guard let router = input.router else { return .downUnclear }
         // Pings that still come back have crossed the link, so then the router loses only its own probes.
         let pingsWork = internet.latencySources == [.icmp] && internet.loss < config.loss

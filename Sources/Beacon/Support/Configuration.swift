@@ -69,6 +69,10 @@ struct MonitoringConfig {
     var gatewayFreshFor: TimeInterval = 10
     /// Maximum age of website and captive-portal evidence used to confirm an outage.
     var websiteFreshFor: TimeInterval = 30
+    /// Loss from which on lookups can fail because their packets get lost. With less it is DNS that
+    /// fails: a lookup is sent again after some seconds, and interruptions that long cost more pings.
+    /// In simulations at least 14% were lost whenever lost packets alone made every lookup fail.
+    var lookupLoss = 0.10
     /// Maximum age of a failed HTTPS fallback that can corroborate an outage.
     var fallbackFailureFreshFor: TimeInterval = 20
     /// Consecutive failures of a previously working router protocol before trying alternatives.
