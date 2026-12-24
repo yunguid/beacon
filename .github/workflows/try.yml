@@ -420,3 +420,41 @@ jobs:
           echo "== with a parameter of the size in another place"
           curl -s --max-time 20 -o /dev/null -w '%{http_code}\n' "https://speed.cloudflare.com/__down?measId=1&bytes=1200000"
           for wait in 30 60 120; do sleep $wait; echo "after $wait s more: $(get 1200000)"; done
+
+  clone:
+    if: contains(github.event.head_commit.message, '[clone]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: The commands from the README, with Xcode
+        run: |
+          sw_vers -productVersion; xcode-select -p; swift --version 2>&1 | head -2; ls -d /Applications/Xcode*.app | head; ls /Library/Developer/CommandLineTools/SDKs
+          mkdir with-xcode && cd with-xcode
+          git clone -q --branch integration https://github.com/yunguid/beacon.git
+          cd beacon
+          make run
+          sleep 20; pgrep -x Beacon && lipo -archs Beacon.app/Contents/MacOS/Beacon
+          grep -c . ~/Library/Logs/Beacon/Beacon.log
+          pkill -x Beacon; sleep 2
+      - name: The same commands with the Command Line Tools alone
+        if: always()
+        run: |
+          sudo xcode-select -s /Library/Developer/CommandLineTools
+          xcode-select -p; swift --version 2>&1 | head -2
+          mkdir with-tools && cd with-tools
+          git clone -q --branch integration https://github.com/yunguid/beacon.git
+          cd beacon
+          make run
+          sleep 20; pgrep -x Beacon && lipo -archs Beacon.app/Contents/MacOS/Beacon
+          pkill -x Beacon; sleep 2
+      - name: The tests with the Command Line Tools alone
+        if: always()
+        timeout-minutes: 12
+        run: |
+          cd with-tools/beacon
+          make test 2>&1 | grep -Ev '^(◇|✔ Test [a-zA-Z0-9]+\()' | tail -40
+          exit ${PIPESTATUS[0]}
