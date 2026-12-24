@@ -26,7 +26,13 @@ jobs:
         with:
           persist-credentials: false
       - run: swift --version
-      - run: make test
+      # Tests that hang show what each thread waits for, long before the job runs out of time.
+      - name: make test
+        run: |
+          (until pid=$(pgrep -f swiftpm-testing-helper | head -1) && [ -n "$pid" ]; do sleep 2; done
+          sleep 150
+          sudo sample "$pid" 2 -file /tmp/hung-tests.txt && cat /tmp/hung-tests.txt && kill -9 "$pid") &
+          make test
       # Each step runs even if the one before it failed, so one run shows every problem.
       - run: make test-build
         if: ${{ !cancelled() }}
