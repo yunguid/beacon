@@ -451,6 +451,18 @@ jobs:
           make run
           sleep 20; pgrep -x Beacon && lipo -archs Beacon.app/Contents/MacOS/Beacon
           pkill -x Beacon; sleep 2
+      - uses: actions/checkout@v7
+        if: always()
+        with:
+          path: trial
+          persist-credentials: false
+      - name: The pointer over the charts of the app from the Command Line Tools
+        if: always()
+        timeout-minutes: 4
+        run: |
+          cp -R with-tools/beacon/Beacon.app trial/ && cd trial
+          swiftc -O try/ui.swift -o /tmp/ui
+          bash try/hover.sh
       - name: The tests with the Command Line Tools alone
         if: always()
         timeout-minutes: 12
