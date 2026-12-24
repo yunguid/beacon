@@ -117,30 +117,30 @@ enum HistoryMerge {
     static func fit(_ points: [HistoryPoint], in range: DateInterval, limit: Int,
                     config: HistoryStoreConfig = Configuration.historyStore) -> [HistoryPoint] {
         guard points.count > limit, limit > 0 else { return limit > 0 ? points : [] }
-        let cuts = cuts(in: points, config: config)
-        var edges: [Int] = []
-        var inside: [Cut] = []
-        // Cuts need points too, so the buckets get longer until everything fits.
-        for share in [1, 0.75, 0.5, 0.25] {
-            let length = bucketLength(atLeast: range.duration / (Double(limit) * share))
-            // Buckets start at multiples of their length on the wall clock. That keeps the merged
-            // points in place while the range moves on.
-            let bucket = points.map { ($0.at.timeIntervalSince1970 / length).rounded(.down) }
-            // A range rarely begins together with a bucket, so it can touch one more than fit. The
-            // first one, which is incomplete, then joins the next.
-            edges = Array(bucket.indices.dropFirst().filter { bucket[$0] != bucket[$0 - 1] }.suffix(limit - 1))
-            let firstEdge = edges.first ?? points.count
-            inside = cuts.filter { $0.index < firstEdge || bucket[$0.index] == bucket[$0.index - 1] }
-            if 1 + edges.count + inside.count <= limit { break }
+        var cuts = cuts(in: points, config: config)
+        while true {
+            var edges: [Int] = []
+            var inside: [Cut] = []
+            // Cuts need points too, so the buckets get longer until everything fits.
+            for share in [1, 0.75, 0.5, 0.25] {
+                let length = bucketLength(atLeast: range.duration / (Double(limit) * share))
+                // Buckets start at multiples of their length on the wall clock. That keeps the merged
+                // points in place while the range moves on.
+                let bucket = points.map { ($0.at.timeIntervalSince1970 / length).rounded(.down) }
+                // A range rarely begins together with a bucket, so it can touch one more than fit. The
+                // first one, which is incomplete, then joins the next.
+                edges = Array(bucket.indices.dropFirst().filter { bucket[$0] != bucket[$0 - 1] }.suffix(limit - 1))
+                let firstEdge = edges.first ?? points.count
+                inside = cuts.filter { $0.index < firstEdge || bucket[$0.index] == bucket[$0.index - 1] }
+                guard 1 + edges.count + inside.count <= limit else { continue }
+                let starts = ([0] + edges + inside.map(\.index)).sorted()
+                return zip(starts, starts.dropFirst() + [points.count]).map { merged(points[$0..<$1]) }
+            }
+            // Too many cuts for any length, so the short ones go, all of one length together. If some of
+            // them stayed, the days that keep them would look worse than the others. What is left fits.
+            let longest = inside.map(\.seconds).sorted(by: >)
+            cuts.removeAll { $0.seconds <= longest[limit - 1 - edges.count] }
         }
-        // Too many cuts for any length. The longest stay, and of equal ones the newest.
-        let room = limit - 1 - edges.count
-        if inside.count > room {
-            inside.sort { ($0.seconds, $0.index) > ($1.seconds, $1.index) }
-            inside.removeSubrange(room...)
-        }
-        let starts = ([0] + edges + inside.map(\.index)).sorted()
-        return zip(starts, starts.dropFirst() + [points.count]).map { merged(points[$0..<$1]) }
     }
 
     /// Round lengths, so that a merged point covers 10:00 to 10:30 and not 10:07 to 10:37.

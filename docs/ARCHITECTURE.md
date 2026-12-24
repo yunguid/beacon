@@ -143,7 +143,7 @@ A week has up to 40,320 points, and a chart has room for a few hundred. Equal bu
 1. All merged points get one round length, such as 5 or 30 minutes, and start at multiples of it. They stay in place while the range moves on. If a range begins inside a merged point, that first part can join the next one.
 2. A merged point is cut at every gap and at both ends of an outage. An outage here means a health average below 50, or a loss above 0.5 if there is no health. It is also cut where the Wi-Fi values or the probe values stop or start for a minute or more.
 3. Cuts need points too. If they do not fit, all merged points get longer.
-4. If the cuts alone are too many, the longest gaps and outages stay. Only then can a merged point cover a short one.
+4. If the cuts alone are too many, the shortest gaps and outages go, all of the same length together. If only some of them went, the days that keep theirs would look worse than the others.
 
 Averages are weighted by time and skip empty values. The weakest signal stays the minimum. Events are never merged or left out, so the window always knows every outage.
 

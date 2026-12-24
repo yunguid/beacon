@@ -68,6 +68,22 @@ import Testing
         #expect(app.speedActionItem?.isEnabled == false)
     }
 
+    /// The rows below it are averages that move every ten seconds, so the latest reports differ from them.
+    @Test func theFirstRowHasTheNumbersOfTheRowsBelow() {
+        let app = AppDelegate()
+        app.diagnosisItem = MenuReadoutItem(readout: .diagnosis(nil))
+        app.hasResolvedIdentity = true
+        app.setIdentity(wifi)
+        app.reports = (HealthReport(score: 0, loss: 0.6, internetReachable: false), HealthReport(score: 100, loss: 0.02))
+        _ = app.watch.update(identity: wifi, internet: app.reports.internet, router: app.reports.router, loginPage: false, allowed: [], at: Date())
+        app.healthDisplay.add(HealthReport(score: 0, loss: 0.125, internetReachable: false))
+        app.localHealthDisplay.add(HealthReport(score: 100, loss: 0.01))
+        #expect(app.healthDisplay.publish() && app.localHealthDisplay.publish())
+        app.updateRows()
+        #expect(app.diagnosisItem?.content.value == "The internet connection is down. Restart the modem or ask your provider.")
+        #expect(app.diagnosisItem?.content.detail == "No website loads · Internet loss 12% · Router loss 1%")
+    }
+
     /// The checks go on and fail, but the fault is neither IPv4 nor the internet.
     @Test func withoutANetworkTheInternetHealthRowNamesNoOtherFault() {
         let app = AppDelegate()

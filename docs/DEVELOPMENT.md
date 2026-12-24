@@ -23,6 +23,7 @@ make run
 | `make test` | Runs the Swift Testing suites, which need no internet. See [Testing](#testing). |
 | `make test-build` | Tests the build scripts with a tiny Swift program |
 | `make check` | Builds, runs `./build/Beacon --sample` and checks that its last line is valid JSON. It uses the internet. |
+| `make launch-check` | Builds the app, opens it, waits until it has measured the connection, and quits it. Quit your own Beacon first. |
 | `make dist` | Builds and signs the app, packs `dist/Beacon-<version>.zip` and prints its SHA-256 |
 | `make notarize` | Packs the app, sends it to Apple for notarization, staples it and packs it again. It needs a signing identity and stored credentials. |
 | `make icon` | Makes `Resources/AppIcon.icns` from the icon script when needed |
@@ -113,7 +114,7 @@ A reset of a tracker keeps its configuration. If you change the calibration of t
 
 ## Testing
 
-`make test` runs every suite. On the Macs of GitHub it takes about eight minutes. They have only three cores and run one test at a time:
+`make test` runs every suite. On the Macs of GitHub it takes about ten minutes. They have only three cores and run one test at a time:
 
 ```bash
 make test SWIFT_TEST_FLAGS=--no-parallel
@@ -164,6 +165,7 @@ These limits in `FaultFinderConfig` come from the same simulations:
 | `delayPenalty` | 10% of the score | That is about 380 ms of delay, or 100 ms with 140 ms of jitter. Normal connections stay far below. |
 | `endShare` | 0.6 | With one limit for start and end, the row changed five times as often at 300 ms. It then named the place only half of the time. |
 | `margin` | 0.35 | About three lost router probes. With 0.25, chance named a wrong place more often. With 0.45, naming took about a quarter longer. |
+| `lookupLoss` | 10% | Lookups are sent again after some seconds. When lost packets alone made all of them fail, the pings lost at least 14%. |
 | `ownLossHalfLife` | 3 minutes | With 10 minutes Beacon learned too slowly how much a router usually drops. With 1 minute, normal loss made good routers look unreliable. |
 | `holdFor` | 10 seconds | With 5 seconds the row changed two to three times as often under heavy loss. |
 

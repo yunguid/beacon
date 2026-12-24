@@ -204,6 +204,19 @@ private func wifi(_ offset: Double, rssi: Int?, noise: Int? = nil, rate: Double?
         #expect(gaps(merged).contains { $0.duration >= long.upperBound - long.lowerBound })
     }
 
+    /// With points for some of the dips only, the days that have them look worse than the others.
+    @Test func tooManyShortDipsAreLeftOutOnEveryDay() {
+        let outage = 200_010.0..<200_190.0
+        let merged = HistoryMerge.fit(points {
+            guard outage.contains($0) || $0.truncatingRemainder(dividingBy: 1800) == 600 else { return good($0) }
+            return HistoryPoint(at: date($0), seconds: 15, rssi: -60, rssiMin: -64, noise: -92, txRateMbps: 780, loss: 1, health: 0)
+        }, in: week, limit: 500)
+        // Half an hour for each point, and one more point on each side of the outage.
+        #expect(merged.count == 336 + 2)
+        #expect(merged.filter { $0.health == 0 }.map(\.at) == [date(200_010)])
+        #expect(merged.allSatisfy { $0.health == 0 || ($0.health ?? 0) > 90 })
+    }
+
     @Test(arguments: [15.0, 600, 1785]) func mergedPointsStayInPlaceWhileTheRangeMoves(by step: Double) {
         let raw = stride(from: 0, to: week.duration + step, by: 15).enumerated().map { index, offset in
             var point = good(offset)

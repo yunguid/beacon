@@ -322,7 +322,7 @@ The first row that fits gives the answer. “Unknown” means that Beacon names 
 | A login page, and nothing behind it answers | Login page |
 | No report about the internet yet | Unknown |
 | Websites load over IPv6 and not over IPv4 | Internet |
-| No website loads, names are not found, and pings lose less than 3% | DNS |
+| No website loads, names are not found, and pings lose less than 10% | DNS |
 | No website loads, and the router loses less than 3%, or pings still come back | Internet |
 | No website loads, and the router cannot be used as evidence or loses less than half | Unknown |
 | The latest website check failed, and no other check confirms it | Unknown |

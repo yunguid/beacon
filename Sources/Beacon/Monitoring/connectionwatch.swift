@@ -33,8 +33,12 @@ struct ConnectionWatch {
         var alerts: [BeaconAlert] = []
     }
 
-    /// For the menu. nil until the first update.
+    /// nil until the first update.
     private(set) var diagnosis: Diagnosis?
+    /// The same answer with the numbers of the rows below it, which move less than the reports.
+    func diagnosis(internet: HealthReport?, router: HealthReport?) -> Diagnosis? {
+        tracker.diagnosis(internet: internet, router: router)
+    }
 
     private var tracker = DiagnosisTracker()
     private var history = HistoryAccumulator()
@@ -116,8 +120,8 @@ struct ConnectionWatch {
 
     // MARK: Update
 
-    /// Call this with every tick, also while alerts are turned off. The reports must be the ones
-    /// that the menu shows, calculated for this moment.
+    /// Call this with every tick, also while alerts are turned off. The reports must be calculated
+    /// for this moment.
     mutating func update(identity: Identity, internet: HealthReport?, router: HealthReport?, loginPage: Bool?,
                          allowed: Set<BeaconAlert.Kind>, at date: Date) -> Output {
         isOffline = identity.type == NetType.offline

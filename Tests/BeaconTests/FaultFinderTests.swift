@@ -116,6 +116,9 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
         Case(when: "addresses still answer", input: input(internet: down(loss: 0.02, ms: 20, dns: true)),
              summary: "DNS is not working, so websites do not open. Restart the router.",
              evidence: ["No website loads", "Internet loss 2%", "Router loss 0%", strong]),
+        Case(when: "some pings get lost too", input: input(internet: down(loss: 0.05, ms: 20, dns: true)),
+             summary: "DNS is not working, so websites do not open. Restart the router.",
+             evidence: ["No website loads", "Internet loss 5%", "Router loss 0%", strong]),
         Case(when: "the router never answers", input: input(router: nil, internet: down(loss: 0, ms: 20, dns: true)),
              summary: "DNS is not working, so websites do not open. Restart the router.",
              evidence: ["No website loads", "Internet loss 0%", "Router not measured", strong]),
@@ -340,8 +343,8 @@ private let table: [(row: Row, location: FaultLocation, cases: [Case])] = [
         #expect(row(input(router: path(loss: config.share - 0.001, ms: 5), internet: down())) == .downUnclear)
         #expect(row(input(router: path(loss: config.loss, ms: 5), internet: down())) == .downUnclear)
         #expect(row(input(router: path(loss: config.loss - 0.001, ms: 5), internet: down())) == .internetDown)
-        #expect(row(input(internet: down(loss: config.loss - 0.001, ms: 20, dns: true))) == .namesFail)
-        #expect(row(input(internet: down(loss: config.loss, ms: 20, dns: true))) == .internetDown)
+        #expect(row(input(internet: down(loss: config.lookupLoss - 0.001, ms: 20, dns: true))) == .namesFail)
+        #expect(row(input(internet: down(loss: config.lookupLoss, ms: 20, dns: true))) == .internetDown)
     }
 
     @Test func delay() {
@@ -425,7 +428,8 @@ private func isSupported(_ place: FaultLocation, by i: DiagnosisInput) -> Bool {
         guard onWiFi else { return linkIsBad && !isVPN }
         guard let rssi = sample?.rssi else { return false }
         return linkIsBad && rssi >= -67 && sample?.noise.map { rssi - $0 >= 25 } != false
-    case .dns: return isDown && i.internet?.dnsFailing == true && !isLossy
+    // Lookups are sent again, so with most of the pings back they do not all fail by chance.
+    case .dns: return isDown && i.internet.map { $0.dnsFailing && $0.loss < 0.1 } ?? false
     case .internet:
         guard let internet = i.internet else { return false }
         if internet.ipv4Unavailable, internet.ipv6Reachable { return true }
