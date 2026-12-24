@@ -88,6 +88,7 @@ func center(_ rect: CGRect) -> String { "\(Int(rect.midX)) \(Int(rect.midY))" }
 switch args.first ?? "" {
 case "trusted": print("accessibility allowed:", AXIsProcessTrusted(), "screen recording allowed:", CGPreflightScreenCaptureAccess())
 case "click": click(CGPoint(x: Double(args[1])!, y: Double(args[2])!))
+case "move": post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: Double(args[1])!, y: Double(args[2])!), mouseButton: .left))
 case "key": key(CGKeyCode(Int(args[1])!), args.contains("cmd") ? .maskCommand : [])
 case "type": type(args[1])
 case "front": print(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nobody")
