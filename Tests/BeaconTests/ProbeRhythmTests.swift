@@ -352,20 +352,32 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         // Calibration, then one uninterrupted run at full speed.
         #expect(simulation.troubleChanges.map(\.trouble) == [true, false, true, false])
         let started = simulation.troubleChanges[2].at, ended = simulation.troubleChanges[3].at
-        #expect((300...319).contains(started) && (600...640).contains(ended))
+        // It lasts until the outage has left the score as well.
+        #expect((300...319).contains(started) && (655...675).contains(ended))
         #expect(gaps(simulation.websiteRounds.filter { $0 < 600 }, after: started).allSatisfy { $0 < 14 })
         #expect(!simulation.showsOutage)
     }
 
-    @Test func theScoreRecoversAsFastOnBatteryAsOnPower() throws {
+    /// The longest time until the score is back at 90 after an outage of this length. No website check
+    /// notices the short one, because the next one finds that everything works.
+    @Test(arguments: [6, 120.0]) func theScoreRecoversAsFastOnBatteryAsOnPower(length: TimeInterval) throws {
         func recovery(onBattery: Bool, activity: ActivityConfig = Configuration.activity) -> TimeInterval {
-            let simulation = ProbeSimulation(onBattery: onBattery, activity: activity) { now in
-                (300..<420).contains(now) ? Outage.packetsVanish.network(true) : Network()
-            }
-            var lastBad: TimeInterval = 0
-            simulation.observe = { if let score = $0.health.report(now: $0.now)?.score, score < 90 { lastBad = $0.now } }
-            simulation.run(until: 900)
-            return lastBad - 420
+            stride(from: 300.0, to: 321, by: 3.5).map { start in
+                let end = start + length
+                let simulation = ProbeSimulation(onBattery: onBattery, activity: activity) { now in
+                    var network = Network()
+                    if (start..<end).contains(now) { network = Outage.packetsVanish.network(true); network.router = .silent }
+                    return network
+                }
+                var lastBad = end
+                simulation.observe = {
+                    for report in [$0.health.report(now: $0.now), $0.localHealth.report(now: $0.now)] {
+                        if let score = report?.score, score < 90, $0.now > end { lastBad = $0.now }
+                    }
+                }
+                simulation.run(until: end + 200)
+                return lastBad - end
+            }.max()!
         }
         let before = recovery(onBattery: false, activity: original)
         #expect((40...70).contains(before))
@@ -391,22 +403,44 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         let before = lowest(onBattery: false, activity: original)
         let battery = lowest(onBattery: true)
         #expect((70...95).contains(before))
-        #expect(abs(before - battery) <= 8, "\(before)% before, \(battery)% on battery")
+        // It is known after eight seconds. By then two newer rounds have come in on power, and none on battery.
+        #expect(abs(before - battery) <= 12, "\(before)% before, \(battery)% on battery")
+    }
+
+    /// One ping in 25 is lost, never two in the same round. The score must rest on that number at any pace.
+    @Test func steadyLossIsReportedInFullAtEveryInterval() {
+        func reported(onBattery: Bool, activity: ActivityConfig = Configuration.activity) -> Double {
+            let simulation = ProbeSimulation(onBattery: onBattery, activity: activity) { now in
+                var network = Network()
+                let round = Int(now / 3) * 7
+                network.lostHosts = Set(Latency.icmpTargets.enumerated().filter { (round + $0.offset * 5) % 25 == 0 }.map(\.element))
+                return network
+            }
+            var time: TimeInterval = 0, lost = 0.0, last: (at: TimeInterval, loss: Double)?
+            simulation.observe = {
+                if let last, last.at > 120 { time += $0.now - last.at; lost += last.loss * ($0.now - last.at) }
+                last = $0.health.report(now: $0.now).map { [now = $0.now] in (now, $0.loss) }
+            }
+            simulation.run(until: 1500)
+            return lost / time
+        }
+        let before = reported(onBattery: false, activity: original), battery = reported(onBattery: true)
+        // Less than 0.04 even at full speed: a lost ping is only known after eight seconds.
+        #expect((0.025...0.04).contains(before))
+        #expect(abs(battery - before) < 0.2 * before, "\(before) before, \(battery) on battery")
     }
 
     @Test func extraWaitingDoesNotAgeResultsButOtherGapsDo() {
-        func ages(_ times: [TimeInterval], intervals: [TimeInterval], failed: Set<Int> = [], now: TimeInterval) -> [TimeInterval] {
-            ProbeAge.ages(of: times.enumerated().map { .init(at: $1, interval: intervals[$0], failed: failed.contains($0)) },
-                          now: now, interval: intervals.last!, usual: 3)
+        func ages(_ times: [TimeInterval], intervals: [TimeInterval], now: TimeInterval) -> [TimeInterval] {
+            ProbeAge.ages(of: times.enumerated().map { .init(at: $1, interval: intervals[$0]) }, now: now, interval: intervals.last!, usual: 3)
         }
         #expect(ages([0, 3, 6], intervals: [3, 3, 3], now: 7) == [7, 4, 1])
         #expect(ages([0, 10, 20], intervals: [10, 10, 10], now: 21) == [7, 4, 1])
         // The time since the last probe stops counting until the next one is overdue.
         #expect(ages([0, 10, 20], intervals: [10, 10, 10], now: 30) == [9, 6, 3])
         #expect(ages([0, 10, 20], intervals: [10, 10, 10], now: 40) == [19, 16, 13])
-        // A pause, and a failure, count in full.
+        // A pause counts in full.
         #expect(ages([0, 40], intervals: [10, 10], now: 41) == [34, 1])
-        #expect(ages([0, 10, 20], intervals: [10, 10, 10], failed: [1], now: 21) == [7, 11, 1])
         // Slow probing had already spaced the first two results when the pace changed.
         #expect(ages([0, 10, 13], intervals: [10, 3, 3], now: 14) == [7, 4, 1])
         #expect(ages([], intervals: [3], now: 5).isEmpty)
@@ -441,9 +475,9 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         let fast = try #require(source.loss(interval: 3)), slow = try #require(source.loss(interval: 10))
         #expect((0.1...0.2).contains(fast))
         #expect(abs(fast - slow) < 0.001, "\(source): \(fast) and \(slow)")
-        // During a long wait the failure gets older and the answers before it do not.
+        // A long wait changes nothing either: the answers before the failure do not get older with it.
         for interval in [3.0, 10] {
-            #expect(try #require(source.loss(interval: interval, thenWaiting: 10)) < 0.8 * fast, "\(source) after \(interval)")
+            #expect(abs(try #require(source.loss(interval: interval, thenWaiting: 10)) - fast) < 0.005, "\(source) after \(interval)")
         }
     }
     private static let sources = Array(Source.allCases.indices)
@@ -588,6 +622,24 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(simulation.level == .trouble)
     }
 
+    /// At a slow pace the lost pings would stay in the score for three times as long. No website check
+    /// may have seen a short interruption, but it takes most pings of one round.
+    @Test func anInterruptionIsMeasuredUntilItHasLeftTheScore() {
+        func signs(lost: Int, apart: TimeInterval = 0) -> TroubleSigns {
+            var signs = TroubleSigns()
+            for target in Latency.icmpTargets { signs.answered(target, ms: 20, at: 100) }
+            for (index, target) in Latency.icmpTargets.prefix(lost).enumerated() { signs.failed(target, at: 110 + Double(index) * apart) }
+            return signs
+        }
+        #expect(signs(lost: 3).present(at: 169) && !signs(lost: 3).present(at: 171))
+        #expect(!signs(lost: 2).present(at: 126))
+        // Three lost pings of three rounds are loss, and not an interruption.
+        #expect(!signs(lost: 3, apart: 3).present(at: 132))
+        var websites = TroubleSigns()
+        websites.websites(.unreachable, at: 100); websites.websites(.reachable, at: 103)
+        #expect(websites.present(at: 159) && !websites.webAccessInDoubt(at: 104) && !websites.present(at: 161))
+    }
+
     @Test func signsNeedATargetThatUsedToAnswer() {
         var signs = TroubleSigns()
         #expect(!signs.present(at: 0))
@@ -632,16 +684,16 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
         #expect(!signs.present(at: 0))
         signs.websites(.unreachable, at: 10)
         signs.websites(.unknown, at: 20)
-        #expect(signs.present(at: 21))
+        #expect(signs.webAccessInDoubt(at: 21))
         // Without new evidence the old failure expires, as it does in the health report.
-        #expect(!signs.present(at: 41))
+        #expect(!signs.webAccessInDoubt(at: 41))
         signs.websites(.unreachable, at: 50)
         signs.websites(.reachable, at: 53)
-        #expect(!signs.present(at: 53))
+        #expect(!signs.webAccessInDoubt(at: 53))
         signs.portal(.portal, at: 60)
         signs.portal(.unknown, at: 63)
-        #expect(signs.present(at: 64))
+        #expect(signs.webAccessInDoubt(at: 64))
         signs.portal(.internet, at: 66)
-        #expect(!signs.present(at: 66))
+        #expect(!signs.webAccessInDoubt(at: 66))
     }
 }

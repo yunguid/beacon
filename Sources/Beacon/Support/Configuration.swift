@@ -142,7 +142,7 @@ struct HealthConfig {
     /// Minimum measured cycles before showing health; confirmed outages bypass calibration.
     var minCycles = 3
     /// Identifier written to stats logs; change it when scoring calibration changes.
-    var model = "delay_budget_v2"
+    var model = "delay_budget_v3"
     /// Divide transport health by this when IPv4 is unavailable but IPv6 websites work.
     var ipv6OnlyScoreDivisor = 3.0
     /// Sample weight halves for each interval of this age within the health window.

@@ -48,7 +48,7 @@ struct LocalHealthTracker {
 
     /// Slower probing must not make one lost reply weigh more; see `ProbeAge`.
     private func ages(now: TimeInterval) -> [TimeInterval] {
-        ProbeAge.ages(of: samples.map { .init(at: $0.health.at, interval: $0.interval, failed: $0.health.ms == nil) },
+        ProbeAge.ages(of: samples.map { .init(at: $0.health.at, interval: $0.interval) },
                       now: now, interval: probeInterval)
     }
 

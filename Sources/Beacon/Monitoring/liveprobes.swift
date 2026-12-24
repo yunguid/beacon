@@ -22,6 +22,9 @@ struct TroubleConfig: Sendable {
     var trustedFor: TimeInterval = 60
     /// This many targets failing at about the same time means that the link itself loses packets.
     var linkFailureTargets = 2
+    /// This many failing at the same moment mean that nothing got through. Random loss almost never
+    /// takes so many pings of one round.
+    var interruptionTargets = 3
     /// Slow replies or one failing target count as trouble for this long. After that they are how
     /// this network is, such as a satellite link. They count again after the same time without them.
     var minorSignLimit: TimeInterval = 60
@@ -33,7 +36,7 @@ extension Configuration {
 }
 
 /// Signs that something is wrong now. They keep probing at full speed, so only a change for the
-/// worse counts. Each sign holds for `troubleProbeDuration`.
+/// worse counts. A sign holds for `troubleProbeDuration`, an interruption for the health window.
 struct TroubleSigns {
     private struct Series {
         private var first = -TimeInterval.infinity, last = -TimeInterval.infinity
@@ -55,6 +58,8 @@ struct TroubleSigns {
     private var lost = Series(), slow = Series()
     private var websitesFailedAt = -TimeInterval.infinity
     private var loginPageAt = -TimeInterval.infinity
+    /// When nothing got through for the last time.
+    private var interruptedAt = -TimeInterval.infinity
 
     init(config: MonitoringConfig = Configuration.monitoring, limits: TroubleConfig = Configuration.trouble) {
         self.config = config; self.limits = limits
@@ -78,11 +83,14 @@ struct TroubleSigns {
         guard let reply = replies[target], now - reply.at <= limits.trustedFor else { return }
         failures[target] = now
         lost.add(at: now, limit: limits.minorSignLimit)
+        // The pings of one round time out together.
+        if failures.values.filter({ now - $0 < 1 }).count >= limits.interruptionTargets { interruptedAt = now }
     }
 
     /// A round that could not be measured is no sign, and does not end an earlier one either.
     mutating func websites(_ status: InternetStatus, at now: TimeInterval) {
         if status != .unknown { websitesFailedAt = status == .unreachable ? now : -.infinity }
+        if status == .unreachable { interruptedAt = now }
     }
 
     mutating func portal(_ result: Latency.Captive, at now: TimeInterval) {
@@ -97,8 +105,10 @@ struct TroubleSigns {
             || failures.values.filter { now - $0 < duration }.count >= limits.linkFailureTargets
     }
 
+    /// The score should recover from an interruption as fast as at full speed. A lost ping leaves it
+    /// after as many further probes at any pace, and at a slow one they would take three times as long.
     func present(at now: TimeInterval) -> Bool {
-        now < calibrationEnds || webAccessInDoubt(at: now)
+        now < calibrationEnds || webAccessInDoubt(at: now) || now - interruptedAt < Configuration.health.window
             || slow.holds(at: now, for: config.troubleProbeDuration, limit: limits.minorSignLimit)
     }
 }
