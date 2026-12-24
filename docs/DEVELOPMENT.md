@@ -68,7 +68,7 @@ Sources/Beacon/
   Shared/       Types that several parts agree on
   Support/      Configuration, timer, power source, history store, logs, helpers and watchdog
   UI/           Menu bar item, menu rows, history window and notifications
-Resources/      App metadata and icon
+Resources/      App metadata, entitlement and icon
 Tests/          Swift Testing suites
 docs/           Documentation
 scripts/        Build scripts with their tests, and the icon script
@@ -323,3 +323,5 @@ macOS ties the permissions of an app to its signature. Builds are signed ad hoc 
 1. Open **Keychain Access → Certificate Assistant → Create a Certificate**.
 2. Name it `beacon-selfsign` and set the type to **Code Signing**.
 3. Build with `make run SIGN_ID=beacon-selfsign`.
+
+With `SIGN_ID` the app gets the [hardened runtime](https://developer.apple.com/documentation/security/hardened-runtime), which Apple requires for notarization. It closes access to Location, and macOS then refuses it without a question. `Resources/Beacon.entitlements` opens it again.
