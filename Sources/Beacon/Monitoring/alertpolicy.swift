@@ -184,7 +184,6 @@ struct AlertPolicy {
     private var link = Link.notSeen
     /// How long something else than Wi-Fi has carried the traffic, such as a cable.
     private var wiredFor: TimeInterval?
-    private var network: String?
     private var hasWorked = false
     private var downFor: TimeInterval?
     private var upFor: TimeInterval?
@@ -223,7 +222,10 @@ struct AlertPolicy {
     }
 
     /// macOS has just reported a new link. Nothing about that one is from before a sleep.
-    mutating func joined() {
+    /// - Parameter isAnother: it belongs to another network than the last one, or to a cable or a
+    ///   VPN. That is a change and not a drop.
+    mutating func joined(isAnother: Bool) {
+        if isAnother, link == .lost { forget() }
         if link == .notSeen { link = .present }
     }
 
@@ -344,11 +346,6 @@ struct AlertPolicy {
         }
         // Right after a wake macOS still names the network from before the sleep. It may be gone.
         if link == .notSeen, !isProven { return false }
-        if let name = wifi?.sample?.ssid {
-            // Joining another network is a change and not a drop.
-            if link == .lost, let network, network != name { forget() }
-            network = name
-        }
         if inUse { wiredFor = nil } else { wiredFor.extend(by: step) }
         let returned = link == .lost
         link = .present

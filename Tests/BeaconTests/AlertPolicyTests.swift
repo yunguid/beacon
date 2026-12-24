@@ -25,11 +25,6 @@ private struct Scene {
         scene.wifi = Scene.joined(rssi: rssi)
         return scene
     }
-    func on(_ network: String) -> Scene {
-        var scene = self
-        scene.wifi?.sample?.ssid = network
-        return scene
-    }
 
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
     static func joined(rssi: Int, noise: Int? = -92) -> WiFiReading {
@@ -76,10 +71,12 @@ private struct Timeline {
     mutating func skip(_ duration: TimeInterval) { time += duration }
     mutating func settle(after interruption: AlertPolicy.Interruption) { policy.settle(after: interruption) }
     /// The link goes away and comes back. macOS reports a network change each time.
-    mutating func loseLink(for duration: TimeInterval, radio: WiFiLinkState? = .notJoined, then scene: Scene, for rest: TimeInterval) {
+    mutating func loseLink(for duration: TimeInterval, radio: WiFiLinkState? = .notJoined, isAnother: Bool = false,
+                           then scene: Scene, for rest: TimeInterval) {
         settle(after: .networkChange)
         play(.noLink(radio), for: duration)
         settle(after: .networkChange)
+        policy.joined(isAnother: isAnother)
         play(scene, for: rest)
     }
 
@@ -474,15 +471,14 @@ private let hour: TimeInterval = 3600
     }
 
     @Test func changingNetworksByHandIsNotADrop() {
-        func afterSixChanges(to networks: [String]) -> [String] {
+        func afterSixLosses(isAnother: Bool) -> [String] {
             var day = Timeline()
-            day.play(.good.on("Example Network"), for: minute)
-            for network in networks { day.loseLink(for: 5, then: .good.on(network), for: 5 * minute) }
+            day.play(.good, for: minute)
+            for _ in 0..<6 { day.loseLink(for: 5, isAnother: isAnother, then: .good, for: 5 * minute) }
             return day.log
         }
-        let (home, other) = ("Example Network", "Example Network 2")
-        #expect(afterSixChanges(to: [other, home, other, home, other, home]) == [])
-        #expect(afterSixChanges(to: [home, home, home, home, home, home]) == ["0:16:20 unstable"])
+        #expect(afterSixLosses(isAnother: true) == [])
+        #expect(afterSixLosses(isAnother: false) == ["0:16:20 unstable"])
     }
 
     // MARK: Limits

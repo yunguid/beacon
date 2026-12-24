@@ -39,6 +39,11 @@ private final class Day {
                                localRouter: LocalRouter(interface: "en0", address: "192.0.2.1"))
     static let offline = Identity(iface: nil, type: NetType.offline, network: nil, bssid: nil, router: nil, rssi: nil,
                                   noise: nil, txRate: nil, channel: nil)
+    static let cable = Identity(iface: "en7", type: NetType.ethernet, network: "USB LAN", bssid: nil, router: "192.0.2.1",
+                                rssi: nil, noise: nil, txRate: nil, channel: nil,
+                                localRouter: LocalRouter(interface: "en7", address: "192.0.2.1"))
+    static let vpn = Identity(iface: "utun4", type: NetType.vpn, network: "Example Network", bssid: "02:00:00:00:00:01",
+                              router: "198.51.100.1", rssi: nil, noise: nil, txRate: nil, channel: nil, localRouter: home.localRouter)
     static let dead = ProbeSimulation.Network(pings: .silent, websites: .silent, https: .silent)
 
     init(onBattery: Bool = false, identity: Identity = Day.home, radio: WiFiLinkState = .joined,
@@ -460,6 +465,43 @@ private let start: TimeInterval = 4 * minute
         unnamed.network = PortName.wifi; unnamed.bssid = nil; unnamed.router = "198.51.100.1"
         day.move(to: unnamed)
         #expect(day.events.last == .networkChanged(at: Day.launch.addingTimeInterval(start + 120), name: nil))
+    }
+
+    /// There is no network for a moment each time.
+    @Test(arguments: ["cable", "VPN"]) func aCableOrAVPNThatComesAndGoesIsNoDrop(kind: String) {
+        let day = Day(), other = kind == "VPN" ? Day.vpn : Day.cable
+        day.play(until: start)
+        for _ in 0..<3 {
+            for network in [other, Day.home] {
+                day.loseLink()
+                day.play(for: 6)
+                day.joinAgain(network)
+                day.play(for: 6 * minute)
+            }
+        }
+        #expect(day.events.count == 6 && day.outages.isEmpty)
+        #expect(day.alertLog == [])
+        // So a real outage is still the first one.
+        day.network = Day.dead
+        day.play(for: minute)
+        #expect(day.alertKinds == [.outage])
+    }
+
+    /// After a lost link macOS often knows the IPv6 router first.
+    @Test func theSameWiFiWithAnotherRouterIsNoChange() {
+        var first = Day.home
+        first.router = "fe80::1%en0"
+        first.localRouter = LocalRouter(interface: "en0", address: "fe80::1%en0")
+        let day = Day()
+        day.play(until: start)
+        day.loseLink()
+        day.play(for: 3)
+        day.joinAgain(first)
+        day.play(for: 1)
+        day.joinAgain()
+        day.play(for: minute)
+        #expect(day.events.count == 2)
+        #expect(day.hasOutages((start, day.answer(from: start + 3), .offline)), "\(day.outages)")
     }
 
     @Test func sleepInAnOutageDoesNotEndIt() throws {

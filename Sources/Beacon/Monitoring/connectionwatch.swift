@@ -173,12 +173,21 @@ struct ConnectionWatch {
         }
         // The radio was read before this link was there.
         if identity.type == NetType.wifi, wifi?.state != .joined { wifi = nil }
-        policy.joined()
+        let isAnother = isAnotherNetwork(identity)
+        policy.joined(isAnother: isAnother)
         defer { network = identity }
-        // The first network after launch and the return to the last one are not a change.
-        guard let network, !identity.sameNetwork(as: network) else { return Output() }
+        guard isAnother else { return Output() }
         outages.movedToAnotherNetwork()
         return Output(events: [.networkChanged(at: date, name: identity.networkName)])
+    }
+
+    /// The first network after launch and the return to the last one are not a change. After a lost
+    /// link macOS often knows the IPv6 router a moment before the IPv4 one. The same Wi-Fi then seems
+    /// to have two routers, and only its name tells that it is the same.
+    private func isAnotherNetwork(_ identity: Identity) -> Bool {
+        guard let network, !identity.sameNetwork(as: network) else { return false }
+        let isWiFi = identity.type == NetType.wifi && network.type == NetType.wifi && identity.iface == network.iface
+        return !isWiFi || identity.networkName == nil || identity.networkName != network.networkName
     }
 
     /// Nothing is measured from the start of a speed test to the first website result after it. What
