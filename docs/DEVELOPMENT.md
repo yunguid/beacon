@@ -248,11 +248,11 @@ These checks change settings of macOS. Each one ends with the command that puts 
 
 24. Unplug the internet side of the router, so that Wi-Fi stays connected. Note the time. Within about 30 seconds the score is 0%, and the first row says that the internet connection is down. The row of the router stays good. Within a minute one **No internet connection** comes.
 
-25. Plug the cable in again. About 20 seconds after the internet works, **Back online** takes the place of the first notification. The log has the start and the end of the outage.
+25. Click the notification. The history window opens in front. The last hour shows a shaded outage that starts when you unplugged the cable, not when the notification came. Its row below the charts says **Still going**.
 
-26. Click the notification. The history window opens in front. The last hour shows a shaded outage that starts when you unplugged the cable, not when the notification came.
+26. Plug the cable in again. About 20 seconds after the internet works, **Back online** comes. Do not click it yet. The log has the start and the end of the outage.
 
-27. Quit Beacon from its menu, and click the notification in Notification Center again. Beacon starts and opens the history window. If the notification is gone, repeat checks 23 to 25 first.
+27. Quit Beacon from its menu. Then click **Back online** in Notification Center. Beacon starts and opens the history window. The outage has an end now.
 
 28. Open **System Settings → Notifications** and block Beacon. Open the menu. **Options** has the row **Notifications are blocked in System Settings…**, and a click opens that page. Allow Beacon again. When you open the menu the next time, the row is gone.
 

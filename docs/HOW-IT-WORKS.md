@@ -391,7 +391,7 @@ A history point covers 15 seconds. It holds averages of signal, noise, link rate
 
 ### What counts as an outage
 
-An outage starts at the first failure after the last success, although Beacon confirms it later. The failure can be a ping, a website check, the HTTPS fallback or the loss of the link. If names do not resolve, pings still answer. Then the first failed website check counts. The outage ends at the first success after the last failure.
+An outage starts at the first failure after the last success, although Beacon confirms it later. The failure can be a ping, a website check, the HTTPS fallback or the loss of the link. If names do not resolve, pings still answer. Then the first failed website check counts. The outage ends at the first success after the last failure. If the Mac sleeps during an outage, the outage stays open until the internet works again.
 
 Short outages count too, whether or not there was a notification. These are not outages:
 
