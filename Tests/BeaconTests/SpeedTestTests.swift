@@ -4,6 +4,18 @@ import Testing
 
 // MARK: - Simulated link
 
+/// macOS joins the timers of background programs to save energy, and tests on GitHub are one. There
+/// `Thread.sleep` can end late by several times a short wait. A strict timer does not.
+private func sleepExactly(_ time: TimeInterval) {
+    let over = DispatchSemaphore(value: 0)
+    let timer = DispatchSource.makeTimerSource(flags: .strict, queue: DispatchQueue.global(qos: .userInteractive))
+    timer.schedule(deadline: .now() + time, leeway: .nanoseconds(0))
+    timer.setEventHandler { over.signal() }
+    timer.resume()
+    over.wait()
+    timer.cancel()
+}
+
 /// A FIFO bottleneck on an absolute schedule (so sleep overshoot cannot accumulate): each chunk
 /// occupies the link for size / rate seconds after the previous one. Each request waits one RTT
 /// before its first byte, and uploads are credited on completion like the real transport.
@@ -44,7 +56,7 @@ private final class SimTransport: SpeedTransport, @unchecked Sendable {
 
     func transfer(_ direction: SpeedDirection, size: Int, timeout: TimeInterval, onBytes: @escaping (Int) -> Void) throws {
         if let e = link.lock.withLock({ link.failWith }) { throw e }
-        Thread.sleep(forTimeInterval: link.rtt)
+        sleepExactly(link.rtt)
         let deadline = Date().addingTimeInterval(timeout)
         var sent = 0
         let chunk = 65_536
@@ -54,13 +66,14 @@ private final class SimTransport: SpeedTransport, @unchecked Sendable {
             let n = min(chunk, size - sent)
             let (doneAt, stalled) = link.lock.withLock { () -> (TimeInterval, Bool) in
                 if link.stallAfterBytes.map({ link.moved >= $0 }) == true { return (0, true) }
-                let start = max(BandwidthClock.now(), link.nextFree)
+                // While a transfer runs, the line does not wait for this thread to wake up.
+                let start = sent == 0 ? max(BandwidthClock.now(), link.nextFree) : link.nextFree
                 link.nextFree = start + Double(n) / link.bytesPerSecond
                 return (link.nextFree, false)
             }
             if stalled { Thread.sleep(forTimeInterval: 0.01); continue }
             let wait = doneAt - BandwidthClock.now()
-            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            if wait > 0 { sleepExactly(wait) }
             sent += n
             link.lock.withLock { link.moved += n; link.delivered.append((BandwidthClock.now(), n)) }
             if direction == .download { onBytes(n) }
@@ -71,7 +84,7 @@ private final class SimTransport: SpeedTransport, @unchecked Sendable {
     func probeLatency(timeout: TimeInterval) throws -> Double {
         if isCancelled { throw SpeedTestError.cancelled }
         let ms = link.lock.withLock { link.latencyMs }
-        Thread.sleep(forTimeInterval: ms / 1000)
+        sleepExactly(ms / 1000)
         return ms
     }
 

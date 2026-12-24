@@ -253,6 +253,15 @@ import Testing
     }
 }
 
+/// Runs work that blocks on a thread of its own. The threads that run tests are as few as the cores
+/// of the Mac. While all of them are blocked, macOS starts nothing on the global queues, so tests
+/// that wait for such work would wait for each other for ever.
+func onOwnThread<T>(_ work: @escaping () -> T) async -> T {
+    await withCheckedContinuation { done in
+        Thread.detachNewThread { done.resume(returning: work()) }
+    }
+}
+
 @Suite struct StaggeredWebsiteCheckTests {
     private static let ok = Latency.InternetCheck(outcome: .ok, seconds: 0)
     private static let failed = Latency.InternetCheck(outcome: .failed("curl 7"), seconds: 0)
@@ -260,9 +269,14 @@ import Testing
         if case .ok = check.outcome { return true } else { return false }
     }
 
-    @Test func healthyFirstSiteIsTheOnlyFetch() {
+    private static func checks(order: [String], headStart: TimeInterval, check: @escaping (String) -> Latency.InternetCheck) async
+        -> [(site: String, check: Latency.InternetCheck)] {
+        await onOwnThread { LiveProbes.staggeredChecks(order: order, headStart: headStart, check: check) }
+    }
+
+    @Test func healthyFirstSiteIsTheOnlyFetch() async {
         let fetched = Locked<[String]>([])
-        let results = LiveProbes.staggeredChecks(order: ["a", "b"], headStart: 5) { site in
+        let results = await Self.checks(order: ["a", "b"], headStart: 5) { site in
             fetched.mutate { $0.append(site) }
             return Self.ok
         }
@@ -270,25 +284,25 @@ import Testing
         #expect(fetched.value == ["a"])
     }
 
-    @Test func failedFirstSiteFetchesTheNextAtOnce() {
+    @Test func failedFirstSiteFetchesTheNextAtOnce() async {
         let started = Date()
-        let results = LiveProbes.staggeredChecks(order: ["a", "b"], headStart: 5) { $0 == "a" ? Self.failed : Self.ok }
+        let results = await Self.checks(order: ["a", "b"], headStart: 5) { $0 == "a" ? Self.failed : Self.ok }
         #expect(results.map(\.site) == ["a", "b"])
         #expect(Self.isOK(results[1].check))
         #expect(Date().timeIntervalSince(started) < 2)
     }
 
-    @Test func failureVerdictWaitsForEverySite() {
-        let results = LiveProbes.staggeredChecks(order: ["a", "b", "c"], headStart: 5) { _ in Self.failed }
+    @Test func failureVerdictWaitsForEverySite() async {
+        let results = await Self.checks(order: ["a", "b", "c"], headStart: 5) { _ in Self.failed }
         #expect(Set(results.map(\.site)) == ["a", "b", "c"])
         #expect(!results.contains { Self.isOK($0.check) })
     }
 
-    @Test func unansweredFirstSiteDoesNotHoldUpTheSecond() {
+    @Test func unansweredFirstSiteDoesNotHoldUpTheSecond() async {
         let hung = DispatchSemaphore(value: 0)
         defer { hung.signal() }
         let started = Date()
-        let results = LiveProbes.staggeredChecks(order: ["slow", "fast"], headStart: 0.05) { site in
+        let results = await Self.checks(order: ["slow", "fast"], headStart: 0.05) { site in
             if site == "slow" { _ = hung.wait(timeout: .now() + 10); return Self.failed }
             return Self.ok
         }
