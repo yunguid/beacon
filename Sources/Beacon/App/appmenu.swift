@@ -126,6 +126,7 @@ extension AppDelegate: NSMenuDelegate {
         if speedTestIsShown() { now.speedTest = speedItem?.content }
         now.speedCommand = speedActionTitle()
         now.canRunSpeedTest = canRunSpeedTest
+        now.iconHasNoRoom = menuBarPlace()?.hasNoRoom == true
         guard hasResolvedIdentity else {
             now.internet = .health(.health, status: "identifying network…")
             now.router = .health(.local, status: "identifying network…")

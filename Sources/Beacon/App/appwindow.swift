@@ -29,6 +29,11 @@ extension AppDelegate {
         historyWindow?.show()
     }
 
+    /// nil while macOS may still be placing the item.
+    func menuBarPlace(at now: TimeInterval = BandwidthClock.now()) -> MenuBarPlace? {
+        now - launchedAt < MenuBarPlace.settlesAfter ? nil : statusRenderer?.place
+    }
+
     /// Someone opened Beacon while it was running already, or clicked its icon in the Dock.
     @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         showHistory(nil)

@@ -160,6 +160,17 @@ import Testing
         #expect(app.statusIcon(hasWarning: false) == .offline)
     }
 
+    /// At launch every item looks hidden, and the window must not say that the menu bar is full.
+    @Test func thePlaceOfTheIconIsUnknownAtFirst() {
+        _ = NSApplication.shared
+        let app = AppDelegate(), item = NSStatusBar.system.statusItem(withLength: 24)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        app.statusRenderer = StatusBarRenderer(statusItem: item)
+        #expect(app.menuBarPlace(at: app.launchedAt + 1) == nil)
+        #expect(!app.overview().iconHasNoRoom)
+        #expect(app.menuBarPlace(at: app.launchedAt + MenuBarPlace.settlesAfter) == app.statusRenderer?.place)
+    }
+
     /// Whoever opens Beacon gets its window. After every login and after a restart by the watchdog it would be in the way.
     @Test func aLoginItemAndTheWatchdogOpenNoWindow() {
         func opening(_ reason: OSType?) -> NSAppleEventDescriptor {

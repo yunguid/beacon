@@ -51,6 +51,23 @@ enum StatusIcon: CaseIterable {
     }
 }
 
+/// Where macOS has put the item. It hides one that has no room, and tells nobody.
+struct MenuBarPlace: Equatable {
+    /// macOS needs a moment to place a new item. Until then it looks hidden.
+    static let settlesAfter: TimeInterval = 10
+
+    var minX: CGFloat
+    var width: CGFloat
+    var isVisible: Bool
+    /// Where the row of items begins at the latest: beside a camera notch, or else in the middle of the screen.
+    var rowStart: CGFloat
+
+    /// A menu bar that hides itself takes the item along, but leaves it at its place in the row.
+    var hasNoRoom: Bool { !isVisible && minX < rowStart }
+
+    var text: String { String(format: "x=%.0f width=%.0f %@", minX, width, isVisible ? "visible" : "hidden") }
+}
+
 /// Draws formatted measurements and owns the status item's layout and animation state.
 final class StatusBarRenderer {
     private static let statusFont = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
@@ -97,11 +114,11 @@ final class StatusBarRenderer {
         spinnerTimer?.invalidate()
     }
 
-    /// macOS hides an item that has no room, and tells nobody. The log keeps where this one is.
-    var place: String {
-        guard let window = statusItem.button?.window else { return "none" }
-        return String(format: "x=%.0f width=%.0f %@", window.frame.minX, window.frame.width,
-                      window.occlusionState.contains(.visible) ? "visible" : "hidden")
+    var place: MenuBarPlace? {
+        // Without room the item can be far off every screen. The first one has the menu bar.
+        guard let window = statusItem.button?.window, let screen = window.screen ?? NSScreen.screens.first else { return nil }
+        return MenuBarPlace(minX: window.frame.minX, width: window.frame.width, isVisible: window.occlusionState.contains(.visible),
+                            rowStart: screen.auxiliaryTopRightArea?.minX ?? screen.frame.midX)
     }
 
     func render(icon: StatusIcon, help: String) {

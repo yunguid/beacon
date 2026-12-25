@@ -32,6 +32,17 @@ import Testing
         #expect(button.toolTip == nil)
     }
 
+    /// On a screen with a camera notch that ends at 1000 points.
+    @Test func onlyAHiddenItemLeftOfTheRowHasNoRoom() {
+        func place(_ x: CGFloat, visible: Bool) -> MenuBarPlace { MenuBarPlace(minX: x, width: 24, isVisible: visible, rowStart: 1000) }
+        #expect(place(900, visible: false).hasNoRoom)
+        #expect(place(-5000, visible: false).hasNoRoom)
+        #expect(!place(1100, visible: true).hasNoRoom)
+        #expect(!place(1100, visible: false).hasNoRoom, "The menu bar hides itself, for example behind an app in full screen.")
+        #expect(place(900, visible: false).text == "x=900 width=24 hidden")
+        #expect(place(1100, visible: true).text == "x=1100 width=24 visible")
+    }
+
     @Test func updatesVisibleTextAndAccessibilityWhileKeepingDiagnosticTooltip() throws {
         let item = MenuReadoutItem(readout: .health(.health))
         let view = try #require(item.view)
