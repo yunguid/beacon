@@ -126,6 +126,15 @@ case "minimize":
             print("minimize:", AXUIElementSetAttributeValue(window, "AXMinimized" as CFString, kCFBooleanTrue).rawValue)
         }
     }
+case "resize":
+    // Place and size of the window: resize Beacon X Y WIDTH HEIGHT
+    for app in applications(args[1]) {
+        for window in (read(accessible(app), "AXWindows") as? [AXUIElement]) ?? [] where string(window, "AXSubrole") == "AXStandardWindow" {
+            var point = CGPoint(x: Double(args[2])!, y: Double(args[3])!), size = CGSize(width: Double(args[4])!, height: Double(args[5])!)
+            AXUIElementSetAttributeValue(window, "AXPosition" as CFString, AXValueCreate(.cgPoint, &point)!)
+            AXUIElementSetAttributeValue(window, "AXSize" as CFString, AXValueCreate(.cgSize, &size)!)
+        }
+    }
 case "close":
     for app in applications(args[1]) {
         for root in roots(accessible(app)) {

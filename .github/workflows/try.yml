@@ -536,3 +536,20 @@ jobs:
       - run: swiftc -O try/ui.swift -o /tmp/ui
       - run: bash try/place.sh
         timeout-minutes: 5
+  memory:
+    if: contains(github.event.head_commit.message, '[memory]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          make app ARCHS=arm64
+          swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/memory.sh
+        timeout-minutes: 14
