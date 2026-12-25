@@ -521,3 +521,18 @@ jobs:
           swiftc -O try/ui.swift -o /tmp/ui
       - run: bash try/window.sh
         timeout-minutes: 8
+  place:
+    if: contains(github.event.head_commit.message, '[place]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/place.sh
+        timeout-minutes: 5
