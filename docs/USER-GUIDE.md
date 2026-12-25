@@ -244,6 +244,19 @@ macOS asks once whether Beacon may send notifications, and it blocks them until 
 
 On battery and in Low Power Mode, Beacon checks the connection every 10 seconds instead of every 3. As soon as something looks wrong, it goes back to every 3 seconds. An outage can therefore show up to about 7 seconds later. Low Power Mode has this effect on a desktop Mac too.
 
+## What Beacon costs
+
+| State | Share of one processor core | Memory |
+| --- | --- | --- |
+| The window is closed or behind other windows | 0.4 to 0.5% | 27 to 47 MB |
+| You can see the window | 0.7 to 1.2% | 27 to 37 MB, or up to 62 MB with the charts of a full week |
+
+This was measured in December 2026 on GitHub's Macs with macOS 15, 26 and 27. A MacBook on battery, with the window behind other windows, needed 0.2% of one core and 59 MB. Helper programs add less than 0.1% while the menu is closed.
+
+NetMenu, on which Beacon is based, took 2.4 times as much processor time in the background on macOS 26, and 3.5 times as much on macOS 15.
+
+[The heartbeat in the diagnostic log](LOGS.md#heartbeat) shows what Beacon takes on your Mac.
+
 ## Your data
 
 There is no account and no analytics. Beacon uses the network only for its checks, the name lookups that they need, and the speed tests that you start. It keeps these records on your Mac:

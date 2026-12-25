@@ -8,7 +8,8 @@ import Testing
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         defer { NSStatusBar.system.removeStatusItem(item) }
         var renderer: StatusBarRenderer? = StatusBarRenderer(statusItem: item)
-        weak var released = renderer
+        weak var released: StatusBarRenderer?
+        released = renderer
         renderer?.render(lat: "20ms", health: "100%", down: "0B", up: "0B",
                          showThroughput: false, calibrating: false)
         renderer = nil

@@ -42,6 +42,7 @@ import Testing
             events = monitor.powerSourceEvents
         }
         #expect(released == nil)
-        #expect(try !CFRunLoopContainsSource(CFRunLoopGetMain(), #require(events), .commonModes))
+        let source = try #require(events)
+        #expect(!CFRunLoopContainsSource(CFRunLoopGetMain(), source, .commonModes))
     }
 }
