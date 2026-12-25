@@ -9,6 +9,22 @@ permissions:
   contents: read
 
 jobs:
+  pair:
+    if: contains(github.event.head_commit.message, '[pair]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git worktree add ../old e2678e0 && make -C ../old app ARCHS=arm64 & make app ARCHS=arm64; wait
+      - run: bash try/pair.sh
+        timeout-minutes: 20
   # The same steps as ci.yml, for a version that has no pull request.
   tests:
     if: contains(github.event.head_commit.message, '[tests]')
