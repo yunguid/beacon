@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15]
+        os: [xcode-27, macos-15, macos-26-intel, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: git worktree add ../old e2678e0 && make -C ../old app ARCHS=arm64 & make app ARCHS=arm64; wait
+      - run: git worktree add ../old e2678e0 && make -C ../old app ARCHS=$(uname -m) & make app ARCHS=$(uname -m); wait
       - run: bash try/pair.sh
         timeout-minutes: 20
   # The same steps as ci.yml, for a version that has no pull request.
