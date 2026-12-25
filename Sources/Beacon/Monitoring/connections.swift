@@ -35,37 +35,67 @@ struct ConnectionCounts: Equatable {
     }
 
     static func parse(_ output: String) -> Self? {
+        struct ColumnIndices {
+            let count: Int
+            let interface: Int
+            let state: Int
+            let bytesIn: Int
+            let bytesOut: Int
+            let packetsIn: Int
+            let packetsOut: Int
+        }
         var tables = 0
         var result = Self()
         var owner: Int32?
-        var columns: [String] = []
+        var indices: ColumnIndices?
         for line in output.components(separatedBy: .newlines) {
             if line.hasPrefix(NettopFormat.headerPrefix) {
-                columns = Array(line.components(separatedBy: ",").dropFirst().dropLast())
-                guard NettopFormat.counterColumns.allSatisfy(columns.contains) else { return nil }
+                var columns = Array(line.components(separatedBy: ",").dropFirst())
+                if columns.last == "" { columns.removeLast() }
+                guard let interfaceIndex = columns.firstIndex(of: NettopFormat.interface),
+                      let stateIndex = columns.firstIndex(of: NettopFormat.state),
+                      let bytesInIndex = columns.firstIndex(of: NettopFormat.bytesIn),
+                      let bytesOutIndex = columns.firstIndex(of: NettopFormat.bytesOut),
+                      let packetsInIndex = columns.firstIndex(of: NettopFormat.packetsIn),
+                      let packetsOutIndex = columns.firstIndex(of: NettopFormat.packetsOut) else { return nil }
+                indices = ColumnIndices(count: columns.count, interface: interfaceIndex, state: stateIndex,
+                                        bytesIn: bytesInIndex, bytesOut: bytesOutIndex,
+                                        packetsIn: packetsInIndex, packetsOut: packetsOutIndex)
                 tables += 1
                 result = Self()
                 owner = nil
                 continue
             }
-            guard tables == 2 else { continue }
-            var fields = line.components(separatedBy: ",")
-            if fields.last == "" { fields.removeLast() }
-            guard fields.count >= columns.count + 1 else { continue }
-            let label = fields.dropLast(columns.count).joined(separator: ",")
+            guard tables == 2, let indices else { continue }
+            var fields = line.split(separator: ",", omittingEmptySubsequences: false)
+            if fields.last?.isEmpty == true { fields.removeLast() }
+            guard fields.count >= indices.count + 1 else { continue }
+            var label = fields.dropLast(indices.count).joined(separator: ",").trimmingCharacters(in: .whitespaces)
+            if label.count >= 2, label.first == "\"", label.last == "\"" {
+                label.removeFirst(); label.removeLast()
+                label = label.replacingOccurrences(of: "\"\"", with: "\"")
+            }
             guard NettopFormat.isSocketRow(label) else {
-                owner = label.split(separator: ".").last.flatMap { Int32($0) }
+                if let dot = label.lastIndex(of: "."), let pid = Int32(label[label.index(after: dot)...]), pid > 0 {
+                    owner = pid
+                } else {
+                    owner = nil
+                }
                 continue
             }
-            let tail = Array(fields.suffix(columns.count))
-            guard !tail[0].isEmpty, tail[0] != NettopFormat.loopbackInterface,
-                  !NettopFormat.hasConnectionState(label) || tail[1] == NettopFormat.established else { continue }
-            func number(_ name: String) -> Int? {
-                guard let index = columns.firstIndex(of: name), let value = Int(tail[index]), value >= 0 else { return nil }
+            let tail = fields.suffix(indices.count)
+            let base = tail.startIndex
+            let iface = tail[base + indices.interface]
+            let state = tail[base + indices.state]
+            guard !iface.isEmpty, iface != NettopFormat.loopbackInterface,
+                  !NettopFormat.hasConnectionState(label) || state == NettopFormat.established else { continue }
+            func number(_ index: Int) -> Int? {
+                let field = tail[base + index]
+                guard let value = Int(field) ?? Int(field.trimmingCharacters(in: .whitespaces)), value >= 0 else { return nil }
                 return value
             }
-            guard let incoming = number(NettopFormat.bytesIn), let outgoing = number(NettopFormat.bytesOut),
-                  let received = number(NettopFormat.packetsIn), let sent = number(NettopFormat.packetsOut) else { return nil }
+            guard let incoming = number(indices.bytesIn), let outgoing = number(indices.bytesOut),
+                  let received = number(indices.packetsIn), let sent = number(indices.packetsOut) else { continue }
             result.packetsReceived += received
             result.packetsSent += sent
             if let owner {

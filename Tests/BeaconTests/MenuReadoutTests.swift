@@ -177,4 +177,85 @@ import Testing
         #expect(value.stringValue == "Excellent")
         #expect(value.textColor == .labelColor)
     }
+
+    @Test func statusBarSetsAccessibilityDescriptionsInAllModes() throws {
+        _ = NSApplication.shared
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let renderer = StatusBarRenderer(statusItem: item), button = try #require(item.button)
+
+        renderer.render(icon: .measuring, help: "Beacon is measuring…")
+        #expect(button.accessibilityLabel() == "Beacon is measuring…")
+        #expect(button.image?.accessibilityDescription == "Beacon is measuring…")
+
+        renderer.render(icon: .good, help: "Beacon: latency 18ms, health 100%")
+        #expect(button.accessibilityLabel() == "Beacon: latency 18ms, health 100%")
+        #expect(button.image?.accessibilityDescription == "Beacon: latency 18ms, health 100%")
+
+        renderer.render(icon: .good, help: "Beacon: latency 42ms, health 96%")
+        #expect(button.accessibilityLabel() == "Beacon: latency 42ms, health 96%")
+        #expect(button.image?.accessibilityDescription == "Beacon: latency 42ms, health 96%")
+
+        renderer.render(icon: .trouble, help: "Beacon: latency 140ms, health 65%")
+        #expect(button.accessibilityLabel() == "Beacon: latency 140ms, health 65%, warning")
+        #expect(button.image?.accessibilityDescription == "Beacon: latency 140ms, health 65%, warning")
+
+        renderer.render(icon: .offline, help: "Beacon: latency ✕")
+        #expect(button.accessibilityLabel() == "Beacon: latency ✕, offline")
+        #expect(button.image?.accessibilityDescription == "Beacon: latency ✕, offline")
+
+        renderer.render(lat: "20ms", health: "100%", down: "0B", up: "0B",
+                        showThroughput: false, calibrating: false)
+        #expect(button.accessibilityLabel() == "Beacon: latency 20ms, health 100%")
+        #expect(button.image?.accessibilityDescription == "Beacon: latency 20ms, health 100%")
+
+        renderer.render(lat: "145ms", health: "62% ⚠", down: "0B", up: "0B",
+                        showThroughput: false, calibrating: false, hasWarning: true)
+        #expect(button.accessibilityLabel() == "Beacon: latency 145ms, health 62%, warning")
+        #expect(button.image?.accessibilityDescription == "Beacon: latency 145ms, health 62%, warning")
+
+        renderer.render(lat: "…", health: StatusBarRenderer.calibratingText, down: "0B", up: "0B",
+                        showThroughput: false, calibrating: true)
+        #expect(button.accessibilityLabel() == "Beacon: measuring")
+        #expect(button.image?.accessibilityDescription == "Beacon: measuring")
+
+        renderer.render(lat: "✕", health: "", down: "0B", up: "0B",
+                        showThroughput: false, calibrating: false)
+        #expect(button.accessibilityLabel() == "Beacon: offline")
+        #expect(button.image?.accessibilityDescription == "Beacon: offline")
+
+        renderer.render(lat: "18ms", health: "98%", down: "1.2M", up: "340K",
+                        showThroughput: true, calibrating: false)
+        #expect(button.accessibilityLabel() == "Beacon: latency 18ms, health 98%, download 1.2M, upload 340K")
+        #expect(button.image?.accessibilityDescription == "Beacon: latency 18ms, health 98%, download 1.2M, upload 340K")
+    }
+
+    @Test func healthReadoutPreservesInternalCommasWhileJoiningPartsWithMiddleDot() {
+        let readout = MenuReadout.health(.health, score: 85, parts: [
+            "ICMP", "loss 0%", "jitter 5ms", "latency 24ms", "websites failed, rechecking"
+        ])
+        #expect(readout.detail == "ICMP · loss 0% · jitter 5ms · RTT 24ms · websites failed, rechecking")
+        #expect(readout.title == "Connection health: 85% (ICMP, loss 0%, jitter 5ms, latency 24ms, websites failed, rechecking)")
+
+        let dns = MenuReadout.health(.health, score: 90, parts: ["ICMP", "DNS lookups failed, rechecking"])
+        #expect(dns.detail == "ICMP · DNS lookups failed, rechecking")
+    }
+
+    @Test func overviewTileDetailUsesNonBreakingUnitsAndWiFiHyphen() {
+        let sample = WiFiSample(at: Date(), interface: "en0", ssid: "Example Network",
+                                bssid: "02:00:00:00:00:01", rssi: -52, noise: -92, txRateMbps: 780,
+                                channel: 149, channelWidthMHz: 80, band: .ghz5, standard: .wifi6)
+        let raw = MenuReadout.wifi(WiFiReading(at: Date(), state: .joined, sample: sample)).detail
+        #expect(raw.contains("-52 dBm"))
+        #expect(raw.contains("Wi-Fi 6"))
+
+        let formatted = OverviewPane.formatTileDetail(raw)
+        #expect(formatted == "-52\u{A0}dBm, noise -92\u{A0}dBm, SNR 40\u{A0}dB, 780\u{A0}Mbps link rate\nChannel 149, 80\u{A0}MHz, 5\u{A0}GHz, Wi\u{2011}Fi 6")
+        #expect(!formatted.contains(" dBm"))
+        #expect(!formatted.contains(" dB"))
+        #expect(!formatted.contains(" MHz"))
+        #expect(!formatted.contains(" GHz"))
+        #expect(!formatted.contains(" Mbps"))
+        #expect(!formatted.contains("Wi-Fi"))
+    }
 }

@@ -1,13 +1,21 @@
+import Darwin
 import Foundation
 
 /// CLI selection is independent of AppKit startup and does not perform any I/O.
 enum CLICommand: Equatable {
+    case help
+    case version
     case sample
     case localSample
     case localProbe
     case speedTest(lowData: Bool)
+    case unknown(String)
 
     private enum Flag: String {
+        case help = "--help"
+        case shortHelp = "-h"
+        case version = "--version"
+        case shortVersion = "-v"
         case sample = "--sample"
         case localSample = "--local-sample"
         case localProbe = "--local-probe"
@@ -15,11 +23,26 @@ enum CLICommand: Equatable {
         case lowData = "--low-data"
     }
 
-    /// Arguments exclude the executable name. Preserve the existing precedence when multiple
-    /// commands are supplied: sample, local probe, local sample, speed test. Other arguments are
-    /// ignored; without a recognized command the app starts its GUI. Low Data Mode applies only to speed tests.
+    /// Arguments exclude the executable name. Preserve precedence when multiple commands are
+    /// supplied: help, version, sample, local probe, local sample, speed test. Unrecognized `--`
+    /// flags return `.unknown` unless help is requested. App launch flags (`--no-window` and
+    /// single-dash macOS arguments such as `-psn_*`, `-NS*`, `-Apple*`) are ignored so GUI startup
+    /// stays intact. Low Data Mode applies only to speed tests.
     static func parse(arguments: [String]) -> Self? {
-        let flags = Set(arguments.compactMap(Flag.init(rawValue:)))
+        var flags = Set<Flag>()
+        var unknownFlag: String?
+        for arg in arguments {
+            if let flag = Flag(rawValue: arg) {
+                flags.insert(flag)
+            } else if arg == LaunchOption.noWindow {
+                continue
+            } else if unknownFlag == nil, arg.hasPrefix("--"), arg.count > 2 {
+                unknownFlag = arg
+            }
+        }
+        if flags.contains(.help) || flags.contains(.shortHelp) { return .help }
+        if let unknownFlag { return .unknown(unknownFlag) }
+        if flags.contains(.version) || flags.contains(.shortVersion) { return .version }
         if flags.contains(.sample) { return .sample }
         if flags.contains(.localProbe) { return .localProbe }
         if flags.contains(.localSample) { return .localSample }
@@ -33,13 +56,67 @@ enum CLICommand: Equatable {
 enum CLI {
     private static let localSampleCount = 20
 
+    static let usage = """
+    Usage: Beacon [option]
+
+    Options:
+      --sample                  Run one round of probes and print a JSON summary
+      --local-sample            Send 20 probes to the local router
+      --local-probe             Test each local router protocol once
+      --speedtest [--low-data]  Run a speed test (8 MB budget with --low-data)
+      --version, -v             Print the Beacon version
+      --help, -h                Print this help message
+    """
+
+    static func versionString(
+        version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    ) -> String {
+        let trimmed = version?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = (trimmed?.isEmpty == false ? trimmed : nil) ?? "dev"
+        return "Beacon \(resolved)"
+    }
+
     static func run(_ command: CLICommand) -> Int32 {
         switch command {
+        case .help:
+            print(usage)
+            return 0
+        case .version:
+            print(versionString())
+            return 0
+        case .unknown(let flag):
+            writeError("Unknown option: \(flag)\nRun Beacon --help for usage.\n")
+            return 2
         case .sample: return sample()
         case .localSample: return local(probeAllProtocols: false)
         case .localProbe: return local(probeAllProtocols: true)
         case .speedTest(let lowData): return speedTest(lowData: lowData)
         }
+    }
+
+    static func applyingWiFi(_ reading: WiFiReading?, to identity: Identity) -> Identity {
+        guard let sample = reading?.sample else { return identity }
+        var updated = identity
+        if updated.type == NetType.wifi {
+            updated.rssi = updated.rssi ?? sample.rssi
+            updated.noise = updated.noise ?? sample.noise
+            updated.txRate = updated.txRate ?? sample.txRateMbps
+            updated.channel = updated.channel ?? sample.channel
+            if updated.bssid == nil { updated.bssid = sample.bssid }
+            if updated.network == nil || updated.network == PortName.wifi, let ssid = sample.ssid {
+                updated.network = ssid
+            }
+        } else if updated.type == NetType.vpn {
+            if updated.bssid == nil { updated.bssid = sample.bssid }
+            if updated.network == nil || updated.network == PortName.vpn, let ssid = sample.ssid {
+                updated.network = ssid
+            }
+        }
+        return updated
+    }
+
+    private static func writeError(_ text: String) {
+        try? FileHandle.standardError.write(contentsOf: Data(text.utf8))
     }
 
     private static func sample() -> Int32 {
@@ -48,7 +125,8 @@ enum CLI {
         var r = Latency.measure(gateway: nil)
         // There may well be a router. A ping to it would make macOS ask for the local network.
         r.gatewayOutcome = .unmeasured("skipped")
-        let id = resolveIdentitySample()
+        let wifiReading = readWiFi()
+        let id = applyingWiFi(wifiReading, to: resolveIdentitySample())
         let latStr = r.ms.map { String(format: "%.1f", $0) } ?? "nan"
         let netName = id.network ?? "none"
         let netJSON: String
@@ -68,17 +146,25 @@ enum CLI {
                                   down: down, up: up, downPeak: down, upPeak: up,
                                   health: r.internetReachable ? nil : 0,
                                   internetChecks: r.internetChecks, captive: r.captive)
-        print("wifi: \(wifi())")
-        if let line = jsonLine(obj) { print(line) }
+        print("wifi: \(formatWiFi(wifiReading))")
+        guard let line = jsonLine(obj) else {
+            writeError("Failed to encode sample JSON.\n")
+            return 1
+        }
+        print(line)
         return 0
     }
 
     /// The Wi-Fi service of macOS can take long to answer, so the wait has an end.
-    private static func wifi() -> String {
+    private static func readWiFi() -> WiFiReading? {
         let answer = Locked<WiFiReading?>(nil), answered = DispatchSemaphore(value: 0)
         CoreWLANSource.shared.read { answer.set($0); answered.signal() }
         _ = answered.wait(timeout: .now() + 3)
-        guard let reading = answer.value else { return "no answer" }
+        return answer.value
+    }
+
+    private static func formatWiFi(_ reading: WiFiReading?) -> String {
+        guard let reading else { return "no answer" }
         let readout = WiFiReadout(reading)
         return ([readout.value] + readout.details).joined(separator: ", ")
     }
@@ -104,6 +190,7 @@ enum CLI {
         let session = LocalProbeSession()
         print("Router: \(target.address) on \(target.interface); \(localSampleCount) probes, \(String(format: "%g", Configuration.monitoring.probeInterval)) seconds apart")
         var tracker = LocalHealthTracker()
+        var lastMethod: LocalProbeMethod?
         var i = 0
         while i < localSampleCount {
             let start = HealthTracker.now()
@@ -112,7 +199,10 @@ enum CLI {
                 continue
             }
             tracker.record(result.outcome, method: result.method)
-            print("method: \(result.method.label)")
+            if result.method != lastMethod {
+                print("method: \(result.method.label)")
+                lastMethod = result.method
+            }
             switch result.outcome {
             case .reply(let reply): print(String(format: "probe %d: %.2fms", i + 1, reply.ms))
             case .lost: print("probe \(i + 1): no reply")
@@ -132,14 +222,18 @@ enum CLI {
         // Same engine as the menu, without the UI. `--low-data` uses the smaller budget.
         let config = lowData ? SpeedTestConfig.lowData : SpeedTestConfig.standard
         var last = ""
-        let result = SpeedTest.run(config: config, lowData: config.budgetBytes == SpeedTestConfig.lowDataBudget,
+        let result = SpeedTest.run(config: config, lowData: lowData,
                                    makeTransport: { URLSessionSpeedTransport() }, progress: { p in
             let line: String
             switch p {
             case .latency: line = "measuring latency"
             case .transfer(let d, let mbps): line = "\(d.rawValue) " + (mbps.map { String(format: "%.1f Mbps", $0) } ?? "starting")
             }
-            if line != last { print(line); last = line }
+            if line != last {
+                print(line)
+                fflush(stdout)
+                last = line
+            }
         })
         print(result.title)
         print(result.detail)

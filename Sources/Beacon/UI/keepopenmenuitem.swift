@@ -44,6 +44,13 @@ final class KeepOpenMenuItem: NSMenuItem {
         }
     }
 
+    func setMenuHighlighted(_ highlighted: Bool) {
+        row?.setMenuHighlighted(highlighted)
+    }
+
+    var isMenuHighlighted: Bool { row?.isHighlighted ?? false }
+    var selectionRect: NSRect { row?.selectionRect ?? .zero }
+
     @objc private func activate() {
         guard isEnabled, let action else { return }
         NSApp.sendAction(action, to: target, from: self)
@@ -61,13 +68,22 @@ private final class KeepOpenMenuRow: NSView {
     let button: NSButton
     private var hoverArea: NSTrackingArea?
     private var hovered = false
+    private var menuHighlighted = false
+
+    var selectionRect: NSRect {
+        bounds.insetBy(dx: Self.look.selection.width, dy: Self.look.selection.height)
+    }
+
+    var isHighlighted: Bool {
+        button.isEnabled && (hovered || menuHighlighted)
+    }
 
     init(title: String, target: AnyObject, action: Selector) {
         button = NSButton(title: title, target: target, action: action)
         super.init(frame: NSRect(x: 0, y: 0, width: MenuReadoutView.width, height: 24))
         autoresizingMask = [.width]
-        button.frame = NSRect(x: Self.look.text, y: 2, width: bounds.width - 2 * Self.look.text, height: 20)
-        button.autoresizingMask = [.width]
+        button.frame = selectionRect
+        button.autoresizingMask = [.width, .height]
         button.isBordered = false
         button.setButtonType(.momentaryChange)
         button.alignment = .left
@@ -76,6 +92,17 @@ private final class KeepOpenMenuRow: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        button.frame = selectionRect
+    }
+
+    func setMenuHighlighted(_ highlighted: Bool) {
+        guard menuHighlighted != highlighted else { return }
+        menuHighlighted = highlighted
+        updateAppearance()
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -101,7 +128,10 @@ private final class KeepOpenMenuRow: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { hovered = false }
+        if window == nil {
+            hovered = false
+            menuHighlighted = false
+        }
         updateAppearance()
     }
 
@@ -110,24 +140,30 @@ private final class KeepOpenMenuRow: NSView {
         updateAppearance()
     }
 
-    private var highlighted: Bool {
-        button.isEnabled && (hovered || enclosingMenuItem?.isHighlighted == true)
-    }
-
     func updateAppearance() {
         let color: NSColor = !button.isEnabled ? .disabledControlTextColor
-            : highlighted ? .selectedMenuItemTextColor : .labelColor
-        button.attributedTitle = NSAttributedString(string: button.title,
-            attributes: [.font: button.font ?? NSFont.menuFont(ofSize: 0), .foregroundColor: color])
+            : isHighlighted ? .selectedMenuItemTextColor : .labelColor
+        let inset = Self.look.text - Self.look.selection.width
+        let style = NSMutableParagraphStyle()
+        style.alignment = .left
+        style.firstLineHeadIndent = inset
+        style.headIndent = inset
+        style.tailIndent = -inset
+        style.lineBreakMode = .byTruncatingTail
+        button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+            .font: button.font ?? NSFont.menuFont(ofSize: 0),
+            .foregroundColor: color,
+            .paragraphStyle: style,
+        ])
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        if highlighted {
+        if isHighlighted {
             NSColor.selectedContentBackgroundColor.setFill()
-            let selection = Self.look.selection, radius = Self.look.radius
-            NSBezierPath(roundedRect: bounds.insetBy(dx: selection.width, dy: selection.height), xRadius: radius, yRadius: radius).fill()
+            let radius = Self.look.radius
+            NSBezierPath(roundedRect: selectionRect, xRadius: radius, yRadius: radius).fill()
         }
     }
 }

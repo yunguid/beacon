@@ -86,8 +86,7 @@ struct MenuReadout: Equatable {
                         title: kind.label + ": " + status)
         }
         return Self(kind: kind, heading: kind.heading, value: "\(score)%",
-                    detail: parts.joined(separator: ", ").replacingOccurrences(of: ", ", with: " · ")
-                        .replacingOccurrences(of: "latency ", with: "RTT "),
+                    detail: parts.map { $0.replacingOccurrences(of: "latency ", with: "RTT ") }.joined(separator: " · "),
                     score: score, title: "\(kind.label): \(score)% (\(parts.joined(separator: ", ")))")
     }
 }

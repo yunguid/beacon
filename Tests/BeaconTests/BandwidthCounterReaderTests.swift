@@ -106,4 +106,25 @@ private func shortRouteMessage(type: UInt8) -> Data {
         #expect(BandwidthCounterReader.parseRouteDump(truncated, interfaceNames: [8: "en1"]).rx.isEmpty)
         #expect(BandwidthCounterReader.parseRouteDump(malformed, interfaceNames: [8: "en1"]).rx.isEmpty)
     }
+
+    @Test func repeatedAndConcurrentRouteDumpsReturnValidData() throws {
+        let first = try #require(BandwidthCounterReader.routeDump())
+        #expect(!first.isEmpty)
+        let expected = Set(BandwidthCounterReader.parseRouteDump(first) { _ in nil }.rx.keys)
+
+        for _ in 0..<10 {
+            let dump = try #require(BandwidthCounterReader.routeDump())
+            #expect(!dump.isEmpty)
+            #expect(Set(BandwidthCounterReader.parseRouteDump(dump) { _ in nil }.rx.keys) == expected)
+        }
+
+        let valid = Locked(0)
+        DispatchQueue.concurrentPerform(iterations: 16) { _ in
+            if let dump = BandwidthCounterReader.routeDump(), !dump.isEmpty,
+               Set(BandwidthCounterReader.parseRouteDump(dump) { _ in nil }.rx.keys) == expected {
+                valid.mutate { $0 += 1 }
+            }
+        }
+        #expect(valid.value == 16)
+    }
 }

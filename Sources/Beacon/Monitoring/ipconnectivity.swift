@@ -13,6 +13,8 @@ struct IPWebsiteChecks {
     var unresolved: Set<String> = []
     /// An IPv6 check got past the name lookup and a route before failing, so names resolve.
     var ipv6FailedPastLookup = false
+    /// IPv6 sites that failed only because this Mac has no IPv6 route.
+    var ipv6NoRoute: Set<String> = []
 
     /// Every site failed over IPv4 at the name lookup, and IPv6 reached nothing either. With
     /// pings to addresses still answering, that is a DNS fault and not a dead connection.
@@ -24,9 +26,12 @@ struct IPWebsiteChecks {
     /// Per-site results across families. A family that reached one site does not fetch the
     /// others, so a site is only reported failed if a working family failed to reach it; a
     /// failure seen only by a family with no access says nothing about the site.
+    /// IPv6 failures caused solely by having no IPv6 route are excluded so an unmeasured IPv4
+    /// round on an IPv4-only network cannot look like a website outage.
     var combined: [String: Bool] {
-        let merged = ipv4.merging(ipv6, uniquingKeysWith: { $0 || $1 })
-        let working = [ipv4, ipv6].filter { $0.values.contains(true) }
+        let measuredIPv6 = ipv6.filter { $0.value || !ipv6NoRoute.contains($0.key) }
+        let merged = ipv4.merging(measuredIPv6, uniquingKeysWith: { $0 || $1 })
+        let working = [ipv4, measuredIPv6].filter { $0.values.contains(true) }
         guard !working.isEmpty else { return merged }
         return merged.filter { site, reached in reached || working.contains { $0[site] == false } }
     }
@@ -49,9 +54,13 @@ struct IPWebsiteChecks {
         if family == .ipv4 {
             ipv4[site.rawValue] = success
             if check.unresolved { unresolved.insert(site.rawValue) } else { unresolved.remove(site.rawValue) }
-        }
-        else {
+        } else {
             ipv6[site.rawValue] = success
+            if case .failed(let why) = check.outcome, why == Latency.noIPv6RouteReason {
+                ipv6NoRoute.insert(site.rawValue)
+            } else {
+                ipv6NoRoute.remove(site.rawValue)
+            }
             if case .failed(let why) = check.outcome, !check.unresolved, why != Latency.noIPv6RouteReason {
                 ipv6FailedPastLookup = true
             }

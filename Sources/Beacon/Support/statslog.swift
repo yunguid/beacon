@@ -41,6 +41,7 @@ final class StatsLog {
     /// log was compacted, which can drop its oldest entries.
     @discardableResult
     func append(_ lines: [String], to url: URL) throws -> Bool {
+        guard !lines.isEmpty else { return false }
         var entry = Data()
         for line in lines {
             guard !line.contains("\n"), !line.contains("\r") else { throw LogError.invalidEntry }
@@ -197,12 +198,18 @@ final class StatsLogReader {
 
     /// nil when there is no log yet.
     init?(url: URL) throws {
-        descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC)
-        guard descriptor >= 0 else {
+        let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else {
             if errno == ENOENT { return nil }
             throw posixError()
         }
-        size = Int(lseek(descriptor, 0, SEEK_END))
+        let pos = lseek(fd, 0, SEEK_END)
+        guard pos >= 0 else {
+            Darwin.close(fd)
+            return nil
+        }
+        descriptor = fd
+        size = Int(pos)
     }
 
     deinit { Darwin.close(descriptor) }

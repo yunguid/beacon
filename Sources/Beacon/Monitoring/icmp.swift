@@ -229,14 +229,14 @@ final class ICMPPinger: @unchecked Sendable {
     }
 
     static func timestamp(control: [UInt8], length: Int) -> timeval? {
-        let headerSize = MemoryLayout<cmsghdr>.size
+        let limit = min(length, control.count), headerSize = MemoryLayout<cmsghdr>.size
         var offset = 0
-        while offset + headerSize <= min(length, control.count) {
+        while offset + headerSize <= limit {
             let header: cmsghdr = control.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: cmsghdr.self) }
             let len = Int(header.cmsg_len)
-            guard len >= headerSize else { return nil }
+            guard len >= headerSize, len <= limit - offset else { return nil }
             if header.cmsg_level == SOL_SOCKET, header.cmsg_type == SCM_TIMESTAMP,
-               offset + headerSize + MemoryLayout<timeval>.size <= control.count {
+               len >= headerSize + MemoryLayout<timeval>.size {
                 return control.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset + headerSize, as: timeval.self) }
             }
             offset += (len + 3) & ~3  // CMSG_ALIGN: 4-byte alignment on Darwin
@@ -259,6 +259,12 @@ final class DatagramReceiver {
 
     private enum Read { case datagram(Datagram), nothing, failed(String) }
 
+    /// Scratch storage owned exclusively by the read source's handler on `queue`.
+    private final class Buffers {
+        var packet = [UInt8](repeating: 0, count: 2048)
+        var control = [UInt8](repeating: 0, count: 256)
+    }
+
     private let events: DispatchSourceRead
 
     /// Both handlers run on `queue`. `failed` is called at most once, for a socket that can
@@ -266,11 +272,12 @@ final class DatagramReceiver {
     init(socket: Int32, queue: DispatchQueue, received: @escaping (Datagram) -> Void,
          failed: @escaping (String) -> Void) {
         let events = DispatchSource.makeReadSource(fileDescriptor: socket, queue: queue)
+        let buffers = Buffers()
         self.events = events
         events.setEventHandler {
             // One wake takes everything that has arrived.
             while !events.isCancelled {
-                switch Self.read(socket) {
+                switch Self.read(socket, buffer: &buffers.packet, control: &buffers.control) {
                 case .datagram(let datagram): received(datagram)
                 case .nothing: return
                 case .failed(let reason):
@@ -287,9 +294,7 @@ final class DatagramReceiver {
 
     func cancel() { events.cancel() }
 
-    private static func read(_ socket: Int32) -> Read {
-        var buffer = [UInt8](repeating: 0, count: 2048)
-        var control = [UInt8](repeating: 0, count: 256)
+    private static func read(_ socket: Int32, buffer: inout [UInt8], control: inout [UInt8]) -> Read {
         var from = sockaddr_in()
         var iov = iovec()
         var msg = msghdr()
@@ -312,7 +317,7 @@ final class DatagramReceiver {
         }
         let error = errno
         if n > 0 {
-            return .datagram(Datagram(bytes: Array(buffer[0..<n]), source: from.sin_addr.s_addr,
+            return .datagram(Datagram(bytes: Array(buffer.prefix(n)), source: from.sin_addr.s_addr,
                                       arrived: ICMPPinger.timestamp(control: control, length: Int(msg.msg_controllen))))
         }
         // The kernel reports a socket that was shut down as readable for ever, with nothing in it.

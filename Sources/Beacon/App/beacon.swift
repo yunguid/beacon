@@ -54,7 +54,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     /// Rows change only while they can be seen.
     var menuIsOpen = false
     /// The one timer for everything that repeats. It does nothing before the launch has finished.
-    let clock = WakeClock(level: .normal)
+    var clock = WakeClock(level: .normal)
     var isRunning = false
     var identityJob = OccasionalJob(every: Configuration.monitoring.identityInterval)
     var statsJob = OccasionalJob(every: Configuration.logging.statsInterval)
@@ -92,6 +92,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     let statsQ = DispatchQueue(label: "beacon.stats", qos: .utility, autoreleaseFrequency: .workItem)
     let identityLock = NSLock()
     var speedTestRunning = false
+    var speedTestCancelling = false
     var speedControl: SpeedTestControl?
     var speedActionItem: NSMenuItem?
     /// Low Data Mode or a metered (e.g. iPhone hotspot) path: smaller speed test budget.
@@ -115,7 +116,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     /// Bumped on every network path change; a speed test compares it with its start value.
     /// Guarded by `identityLock`. Separate from `probeEpoch`, which the speed test bumps itself.
     var pathGeneration = 0
-    let watchdog = Watchdog()
+    var watchdog = Watchdog()
+    var workspaceObservers: [NSObjectProtocol] = []
+    var notificationObservers: [NSObjectProtocol] = []
+    var observesWindowClose = false
     let launchedAt = BandwidthClock.now()
     var lastCycleAt: TimeInterval?
     var lastWakeAt = BandwidthClock.now()
@@ -130,6 +134,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     var idQ = DispatchQueue(label: "beacon.id", qos: .utility, autoreleaseFrequency: .workItem)
 
     var statsURL: URL { dataFolder.appendingPathComponent("stats.jsonl") }
+
+    deinit {
+        removeObservers()
+    }
+
+    func removeObservers() {
+        if observesWindowClose {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+            observesWindowClose = false
+        }
+        if !workspaceObservers.isEmpty {
+            let center = NSWorkspace.shared.notificationCenter
+            for observer in workspaceObservers { center.removeObserver(observer) }
+            workspaceObservers.removeAll()
+        }
+        if !notificationObservers.isEmpty {
+            let center = NotificationCenter.default
+            for observer in notificationObservers { center.removeObserver(observer) }
+            notificationObservers.removeAll()
+        }
+    }
 
     var dataFolder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -159,17 +184,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         self.history = history
         makeWindow(history: history)
         let notifier = Notifier()
+        self.notifier = notifier
         notifier.onClick = { [weak self] in self?.showHistory(nil) }
         notifier.onPermissionChange = { [weak self] in
             self?.askForAlertPermission()
             self?.updateAlertItems()
         }
-        self.notifier = notifier
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusRenderer = StatusBarRenderer(statusItem: item)
         updateTitle()
         menu = makeMenu()
         item.menu = menu
+        notifier.refreshPermission()
 
         let lm = CLLocationManager()
         lm.delegate = self
@@ -184,6 +210,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         idQ.async { [weak self] in self?.refreshIdentity() }
         startClock()
         observeSleepAndWake()
+        observeAppActivation()
         startPathMonitor()
         watchdog.start()
         updateTitle()
@@ -241,9 +268,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        isRunning = false
+        speedControl?.cancel()
+        speedControl = nil
+        speedTestRunning = false
+        speedTestCancelling = false
+        clock = WakeClock(level: clock.level)
+        watchdog = Watchdog()
+        termSource?.cancel()
+        termSource = nil
+        power = nil
+        if let napGuard {
+            ProcessInfo.processInfo.endActivity(napGuard)
+            self.napGuard = nil
+        }
+        removeObservers()
         appBandwidthMonitor.stop()
         wifiMonitor.stop()
         pathMonitor?.cancel()
+        pathMonitor = nil
         keep(watch.finish())
         history?.flush()
         // Finish queued writes or an in-progress compaction before the process exits.
@@ -294,29 +337,41 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
 
     func observeSleepAndWake() {
         let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            DiagLog.shared.info("power", "sleep")
-            guard let self else { return }
-            self.keep(self.watch.sleep())
-            self.statsQ.async { [history = self.history] in history?.flush() }
-        }
-        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            DiagLog.shared.info("power", "wake")
-            self.lastWakeAt = BandwidthClock.now()
-            self.reconnects.wake()
-            RouteCache.shared.invalidate()
-            // Wi-Fi takes a few seconds to rejoin; that is not loss on the network we measure.
-            self.watch.wake()
-            // Before the refresh below, or the alerts take this wake for a lost connection.
-            self.restartHealth(reason: "wake")
-            // The timer stood still during the sleep.
-            self.clock.resync()
-            self.wifiMonitor.poll()
-            self.pollProbes()
-            self.refresh()
-            self.idQ.async { [weak self] in self?.refreshIdentity() }
-        }
+        workspaceObservers.append(
+            center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                DiagLog.shared.info("power", "sleep")
+                guard let self else { return }
+                self.keep(self.watch.sleep())
+                self.statsQ.async { [history = self.history] in history?.flush() }
+            }
+        )
+        workspaceObservers.append(
+            center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                DiagLog.shared.info("power", "wake")
+                self.lastWakeAt = BandwidthClock.now()
+                self.reconnects.wake()
+                RouteCache.shared.invalidate()
+                // Wi-Fi takes a few seconds to rejoin; that is not loss on the network we measure.
+                self.watch.wake()
+                // Before the refresh below, or the alerts take this wake for a lost connection.
+                self.restartHealth(reason: "wake")
+                // The timer stood still during the sleep.
+                self.clock.resync()
+                self.wifiMonitor.poll()
+                self.pollProbes()
+                self.refresh()
+                self.idQ.async { [weak self] in self?.refreshIdentity() }
+            }
+        )
+    }
+
+    func observeAppActivation() {
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.notifier?.refreshPermission()
+            }
+        )
     }
 
     /// Network framework reports path changes at once; the 15s identity poll would lag.
@@ -324,24 +379,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             let lowData = path.isExpensive || path.isConstrained
-            DispatchQueue.main.async { [weak self] in
-                guard let self, lowData != self.pathIsLowData else { return }
-                self.pathIsLowData = lowData
-                self.updateSpeedAction()
-            }
+            let isSatisfied = path.status == .satisfied
             let ifaces = path.availableInterfaces.map { "\($0.name):\($0.type)" }.joined(separator: ",")
             let summary = "\(path.status) [\(ifaces)]" + (path.isExpensive ? " expensive" : "")
                 + (path.isConstrained ? " constrained" : "")
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.reconnects.observe(connected: path.status == .satisfied)
-                self.updateTitle()
+                if lowData != self.pathIsLowData {
+                    self.pathIsLowData = lowData
+                    self.updateSpeedAction()
+                }
+                self.reconnects.observe(connected: isSatisfied)
                 // Every update, not only a changed summary: a quick switch between two networks
                 // can leave the same interfaces and status behind.
                 RouteCache.shared.invalidate()
                 guard summary != self.lastPathSummary else { return }
                 let first = self.lastPathSummary == nil
                 self.lastPathSummary = summary
+                self.updateTitle()
                 DiagLog.shared.info("network", "path \(summary)")
                 guard !first else { return }
                 self.identityLock.lock(); self.pathGeneration &+= 1; self.identityLock.unlock()

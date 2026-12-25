@@ -50,6 +50,22 @@ import Testing
         #expect(request.port == 8080)
     }
 
+    @Test func ipv6LiteralHostsAreBracketedInHostHeader() throws {
+        let standard = try #require(HTTPRequest("https://[2001:db8::1]/status", headers: []))
+        #expect(standard.host == "2001:db8::1")
+        #expect(standard.port == 443)
+        #expect(standard.text == "GET /status HTTP/1.1\r\nHost: [2001:db8::1]\r\nConnection: close\r\n\r\n")
+
+        let withPort = try #require(HTTPRequest("http://[2001:db8::1]:8080/check?a=1", headers: []))
+        #expect(withPort.host == "2001:db8::1")
+        #expect(withPort.port == 8080)
+        #expect(withPort.text == "GET /check?a=1 HTTP/1.1\r\nHost: [2001:db8::1]:8080\r\nConnection: close\r\n\r\n")
+
+        let loopback = try #require(HTTPRequest("http://[::1]:80/", headers: []))
+        #expect(loopback.host == "::1")
+        #expect(loopback.text == "GET / HTTP/1.1\r\nHost: [::1]\r\nConnection: close\r\n\r\n")
+    }
+
     @Test(arguments: ["", "www.google.com/humans.txt", "ftp://www.google.com/", "https:///humans.txt", "http://localhost:70000/"])
     func otherAddressesAreRefused(url: String) {
         #expect(HTTPRequest(url, headers: []) == nil)

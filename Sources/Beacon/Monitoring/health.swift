@@ -314,10 +314,13 @@ struct HealthDisplay {
     /// True when `shown` changed.
     mutating func publish(now: TimeInterval = HealthTracker.now()) -> Bool {
         guard !pending.isEmpty else { return false }
-        let accessChanged = pending.last?.internetReachable != shown?.internetReachable
-            || pending.last?.ipv4Unavailable != shown?.ipv4Unavailable
-            || (pending.last?.ipv4Unavailable == true && pending.last?.ipv6Reachable != shown?.ipv6Reachable)
-        if !accessChanged, pending.last?.internetReachable != false, pending.last?.ipv4Unavailable != true,
+        let latest = pending.last
+        let accessChanged = latest?.internetReachable != shown?.internetReachable
+            || latest?.ipv4Unavailable != shown?.ipv4Unavailable
+            || (latest?.ipv4Unavailable == true && latest?.ipv6Reachable != shown?.ipv6Reachable)
+            || latest?.websitesFailing != shown?.websitesFailing
+            || latest?.dnsFailing != shown?.dnsFailing
+        if !accessChanged, latest?.internetReachable != false, latest?.ipv4Unavailable != true,
            let at = publishedAt, now - at < config.displayInterval { return false }
         let next = Self.mean(pending)
         pending.removeAll(keepingCapacity: true)

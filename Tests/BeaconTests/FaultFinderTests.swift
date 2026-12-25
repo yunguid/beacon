@@ -793,6 +793,23 @@ private struct Watch {
         #expect(watch.changes.dropFirst().map(\.shown.summary) == [poor, down, checking, poor, down, checking, poor])
     }
 
+    @Test func decayingOutageLossDoesNotDriveNewLossNegativeAndMaskNewLoss() {
+        var watch = Watch.afterAHealthyMinute()
+        watch.feed(input(internet: down()), for: 60)
+        #expect(watch.shown.location == .internet)
+        // Old outage loss leaves the window faster than exponential decay, producing negative deltas.
+        for second in 0..<55 {
+            watch.feed(lossy(0, left(after: Double(second))))
+        }
+        watch.feed(input(), for: 15)
+        #expect(watch.shown.location == .none)
+        // Genuine new loss must be noticed within `holdFor`, not masked by a negative `newLoss`.
+        watch.feed(lossy(0, 0.08), for: config.holdFor + 5)
+        #expect(watch.shown.summary == "The connection has problems. The cause is not clear yet.")
+        watch.feed(lossy(0, 0.08), for: 200)
+        #expect(watch.shown.location == .internet)
+    }
+
     @Test func aReportThatIsMissingForAMomentKeepsTheEvidence() {
         var watch = Watch()
         watch.feed(lossy(0.2, 0.2, weak), for: 120)

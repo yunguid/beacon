@@ -69,10 +69,19 @@ struct OverviewPane: View {
                 .monospacedDigit()
                 .foregroundStyle(readout.score.map { $0 < 95 } == true ? Self.warning : Color.primary)
             if !readout.detail.isEmpty {
-                Text(readout.detail).font(.caption).foregroundStyle(.secondary)
+                Text(Self.formatTileDetail(readout.detail)).font(.caption).foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// Keeps units attached to their numbers and keeps "Wi-Fi" from splitting across lines.
+    static func formatTileDetail(_ text: String) -> String {
+        var formatted = text.replacingOccurrences(of: "Wi-Fi", with: "Wi\u{2011}Fi")
+        for unit in ["dBm", "dB", "MHz", "GHz", "Mbps"] {
+            formatted = formatted.replacingOccurrences(of: " \(unit)", with: "\u{A0}\(unit)")
+        }
+        return formatted
     }
 
     private static let warning = Color(nsColor: MenuReadoutView.warningColor)

@@ -389,6 +389,29 @@ private extension HistoryModel.Line {
         ]
         for (seconds, text) in expected { #expect(HistoryText.duration(seconds) == text) }
     }
+
+    @Test func measuredShareStaysFiniteInShortOrEmptyIntervals() {
+        let allowance = Configuration.historyWindow.edgeAllowance
+        let zero = model([], length: 0)
+        #expect(zero.summary.measuredShare.isFinite)
+        #expect((0...1).contains(zero.summary.measuredShare))
+        #expect(zero.summary.measuredShare == 0)
+
+        let short = model(buckets(40..<60, every: 20), length: allowance * 1.5)
+        #expect(short.summary.measuredShare.isFinite)
+        #expect((0...1).contains(short.summary.measuredShare))
+        #expect(short.summary.measuredShare == 1)
+
+        let exactTwoAllowances = model(buckets(55..<65, every: 10), length: allowance * 2)
+        #expect(exactTwoAllowances.summary.measuredShare.isFinite)
+        #expect((0...1).contains(exactTwoAllowances.summary.measuredShare))
+        #expect(exactTwoAllowances.summary.measuredShare == 1)
+
+        let unmeasuredShort = model([], length: allowance)
+        #expect(unmeasuredShort.summary.measuredShare.isFinite)
+        #expect((0...1).contains(unmeasuredShort.summary.measuredShare))
+        #expect(unmeasuredShort.summary.measuredShare == 0)
+    }
 }
 
 // MARK: - Axes and pointer
@@ -434,6 +457,16 @@ private extension HistoryModel.Line {
         // The charts are 100 points wide here.
         #expect([45, 70, 145].map { layout.place(ofX: $0, inWidth: 200) } == [0, 0.25, 1])
         #expect([0, 44, 146, 200].allSatisfy { layout.place(ofX: $0, inWidth: 200) == nil })
+    }
+
+    @Test func thePointerReturnsNilWhenThePlotHasNoWidth() {
+        let layout = HistoryLayout(numbers: 40, names: 50, gap: 5)
+        for width in [0.0, 50.0, 99.0, 100.0] {
+            for x in [-10.0, 0.0, 45.0, width] {
+                #expect(layout.place(ofX: x, inWidth: width) == nil, "x=\(x) width=\(width)")
+            }
+        }
+        #expect(HistoryLayout().place(ofX: 0, inWidth: 0) == nil)
     }
 
     @Test func chartsGrowWithTheWindowWithinLimits() {

@@ -52,8 +52,42 @@ enum SpeedDirection: String {
 final class SpeedTestControl: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
-    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    private var nextID = 0
+    private var handlers: [Int: () -> Void] = [:]
+
+    func cancel() {
+        lock.lock()
+        let wasCancelled = cancelled
+        cancelled = true
+        let pending = wasCancelled ? [] : Array(handlers.values)
+        handlers.removeAll()
+        lock.unlock()
+        for handler in pending { handler() }
+    }
+
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+
+    /// Registers a cancellation action, or runs it immediately if already cancelled.
+    func register(_ action: @escaping () -> Void) -> Int? {
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            action()
+            return nil
+        }
+        let id = nextID
+        nextID += 1
+        handlers[id] = action
+        lock.unlock()
+        return id
+    }
+
+    func unregister(_ id: Int?) {
+        guard let id else { return }
+        lock.lock()
+        handlers.removeValue(forKey: id)
+        lock.unlock()
+    }
 }
 
 /// Reservations only: a request reserves its full size up front and is never refunded, so
@@ -398,15 +432,22 @@ enum SpeedTest {
     /// Median of a few small round trips on a warmed-up connection; nil if none succeed.
     static func idleLatency(config: SpeedTestConfig, makeTransport: () -> SpeedTransport,
                             control: SpeedTestControl, isCurrentNetwork: () -> Bool = { true }) -> Double? {
+        guard !control.isCancelled && isCurrentNetwork() else { return nil }
         let transport = makeTransport()
-        defer { transport.close() }
+        let cancelToken = control.register { transport.cancel() }
+        defer {
+            control.unregister(cancelToken)
+            transport.close()
+        }
+        guard !control.isCancelled && isCurrentNetwork() else { return nil }
         // The first request pays for DNS, TCP and TLS.
         _ = try? transport.probeLatency(timeout: config.latencyTimeout * 2)
+        guard !control.isCancelled && isCurrentNetwork() else { return nil }
         var samples: [Double] = []
         for _ in 0..<config.idleLatencySamples where !control.isCancelled && isCurrentNetwork() {
             if let ms = try? transport.probeLatency(timeout: config.latencyTimeout) { samples.append(ms) }
         }
-        return median(samples)
+        return control.isCancelled ? nil : median(samples)
     }
 
     /// `extendTo`: the phase budget may grow to this, once, if the link is at least `config.fastLinkMbps`.
@@ -531,12 +572,13 @@ enum SpeedTest {
         // Latency under load, on its own connection so it queues behind the link, not behind our requests.
         let latencyTransport = makeTransport()
         let latencyDone = DispatchGroup()
+        let latencyStop = DispatchSemaphore(value: 0)
         if register(latencyTransport) {
             latencyDone.enter()
             DispatchQueue.global(qos: .userInitiated).async {
                 defer { latencyDone.leave() }
                 while true {
-                    Thread.sleep(forTimeInterval: config.latencyProbeInterval)
+                    if latencyStop.wait(timeout: .now() + config.latencyProbeInterval) == .success { return }
                     st.lock.lock(); let stopping = st.stop; st.lock.unlock()
                     if stopping { return }
                     let at = now()
@@ -561,7 +603,7 @@ enum SpeedTest {
             if !isCurrentNetwork() { phaseError = SpeedTestError.networkChanged; break }
             st.lock.lock()
             let meter = st.meter, running = st.running, lastError = st.lastError
-            let exhausted = st.budgetExhausted, durations = st.durations
+            let exhausted = st.budgetExhausted, exhaustedAt = st.exhaustedAt, durations = st.durations
             st.lock.unlock()
 
             guard let first = meter.firstByteAt else {
@@ -582,8 +624,13 @@ enum SpeedTest {
             }
             if let last = meter.lastByteAt {
                 // The budget is spent, and nothing moves any more: the last requests hang. The result does not need them.
-                if exhausted, complete == t, t - last >= config.drainTimeout { break }
-                if t - last >= config.stallTimeout { phaseError = SpeedTestError.stalled; break }
+                if exhausted {
+                    if complete == t, t - last >= config.drainTimeout { break }
+                    if config.drainTimeout > 0, let spent = exhaustedAt, t - max(last, spent) >= config.drainTimeout { break }
+                    if t - last >= config.stallTimeout { break }
+                } else if t - last >= config.stallTimeout {
+                    phaseError = SpeedTestError.stalled; break
+                }
             }
             if !parallel, t - first >= 1, let r = liveRate, r * 8 / 1e6 > config.parallelAboveMbps {
                 parallel = true
@@ -600,6 +647,7 @@ enum SpeedTest {
 
         let ended = now()
         st.lock.lock(); st.stop = true; let transports = st.transports; st.lock.unlock()
+        latencyStop.signal()
         transports.forEach { $0.cancel() }
         if workers.wait(timeout: .now() + 3) == .timedOut {
             DiagLog.shared.warn("speedtest", "\(direction.rawValue) connections did not stop within 3s")

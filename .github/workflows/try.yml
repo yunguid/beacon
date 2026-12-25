@@ -9,6 +9,32 @@ permissions:
   contents: read
 
 jobs:
+  # The same steps as ci.yml, for a version that has no pull request.
+  tests:
+    if: contains(github.event.head_commit.message, '[tests]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-26-intel, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make test
+        timeout-minutes: 15
+      - run: make test-build
+        if: ${{ !cancelled() }}
+      - run: make app ARCHS=$(uname -m)
+        if: ${{ !cancelled() }}
+        env:
+          DEVELOPER_DIR: /Library/Developer/CommandLineTools
+      - run: make launch-check ARCHS=$(uname -m)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          DEVELOPER_DIR: /Library/Developer/CommandLineTools
   look:
     if: contains(github.event.head_commit.message, '[look]')
     strategy:

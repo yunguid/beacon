@@ -31,7 +31,7 @@ make run
 | `make icon` | Makes `Resources/AppIcon.icns` from the icon script when needed |
 | `make clean` | Removes `build/`, `.build/`, `Beacon.app/` and `dist/` |
 
-The default build is for `arm64` and `x86_64`, with macOS 14.0 as the oldest version. You can set `ARCHS`, `MIN_OS`, `SWIFT_FLAGS`, `SWIFT_TEST_FLAGS`, `SWIFTC`, `SWIFT_JOBS`, `MACOS_SDK` and `SIGN_ID` on the command line of `make`.
+The default build is for `arm64` and `x86_64`, with macOS 14.0 as the oldest version. You can set `ARCHS`, `MIN_OS`, `SWIFT_FLAGS`, `SWIFT_TEST_FLAGS`, `SWIFTC`, `SWIFT_JOBS`, `MACOS_SDK`, `SIGN_ID` and `CODESIGN_TIMESTAMP` on the command line of `make`.
 
 ### Incremental builds
 
@@ -45,7 +45,7 @@ For a local build, `make app ARCHS=arm64` or `make app ARCHS=x86_64` builds one 
 
 ## Command-line modes
 
-The binary in the app has four modes without a menu. They print their result and add nothing to the files of Beacon.
+The binary in the app has command-line options without a menu. They print their result and add nothing to the files of Beacon.
 
 | Option | What it does |
 | --- | --- |
@@ -53,12 +53,14 @@ The binary in the app has four modes without a menu. They print their result and
 | `--speedtest` | Runs the speed test of the menu and prints progress and the full result. `--low-data` uses the budget of 8 MB. This mode does not detect a metered network and has no pause between tests. |
 | `--local-sample` | Finds the router and sends twenty probes, three seconds apart. It prints the protocol, score, loss, jitter and median latency. It needs Local Network access. If the router changes during the run, the result is discarded. |
 | `--local-probe` | Tries ICMP, DNS, TCP 443, TCP 80 and DHCP INFORM once each, even if ICMP works. It prints times, timeouts and reasons. No lease is renewed and no setting applied. |
+| `--version`, `-v` | Prints the Beacon version and exits. |
+| `--help`, `-h` | Prints the list of command-line options and exits. |
 
 ```bash
 Beacon.app/Contents/MacOS/Beacon --sample
 ```
 
-If you give several, the first one counts in the order `--sample`, `--local-probe`, `--local-sample`, `--speedtest`. Unknown options are ignored. Without a known option the app starts. `--no-window` keeps its window closed.
+If you pass several options, the first one counts in the order `--help`, `--version`, `--sample`, `--local-probe`, `--local-sample`, `--speedtest`. An unknown `--` option prints an error to stderr and exits with status 2 instead of starting the app. Without a command-line option, the app starts. `--no-window` keeps its window closed.
 
 ## Project layout
 
@@ -299,7 +301,7 @@ These checks matter only when that part has changed. Some change settings of mac
 | Window | Try light and dark mode and a small and a large window, and move the pointer over the charts. | No text is cut off. The upright line stands at the same time in all three charts. |
 | Permission for notifications | Block Beacon under **System Settings → Notifications** and open the menu. | Above **History…** is the row **Notifications are blocked in System Settings…**, and a click opens that page. |
 | Click on a notification | Quit Beacon, then click an old notification of it. | Beacon starts and opens its window. |
-| Icon in the menu bar | Try each choice under **Options → Menu bar**. Then open so many apps with an icon there that macOS hides the one of Beacon. | The icon and the numbers change at once. The window then says that the menu bar has no room, and **Menu** opens the menu at the pointer. |
+| Icon in the menu bar | Open **Options** and try each choice under the **Menu bar** section header. Then open so many apps with an icon there that macOS hides the one of Beacon. | The icon and the numbers change at once. The window then says that the menu bar has no room, and **Menu** opens the menu at the pointer. |
 | Dock and login | Turn off **Show Beacon in the Dock** and close the window. Then add Beacon to the login items of macOS and log in again. | The icon in the Dock goes with the window and comes back with it. After the login no window opens. |
 
 #### Imitate a login page
@@ -323,5 +325,7 @@ macOS ties the permissions of an app to its signature. Builds are signed ad hoc 
 1. Open **Keychain Access → Certificate Assistant → Create a Certificate**.
 2. Name it `beacon-selfsign` and set the type to **Code Signing**.
 3. Build with `make run SIGN_ID=beacon-selfsign`.
+
+Local builds with `SIGN_ID=beacon-selfsign` work offline because the Makefile omits `--timestamp` for non-Developer ID certificates. Developer ID builds still include `--timestamp`, and you can set `CODESIGN_TIMESTAMP` to override this default.
 
 With `SIGN_ID` the app gets the [hardened runtime](https://developer.apple.com/documentation/security/hardened-runtime), which Apple requires for notarization. It closes access to Location, and macOS then refuses it without a question. `Resources/Beacon.entitlements` opens it again.

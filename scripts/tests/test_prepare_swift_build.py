@@ -99,6 +99,30 @@ class IncrementalBuildTests(unittest.TestCase):
         self.assertTrue((self.cache / "output-file-map.json").exists())
         self.assertGreater((self.cache / "config.json").stat().st_mtime_ns, 1_000_000_000)
 
+    def test_removing_source_prunes_orphaned_cache_artifacts_and_keeps_master_deps(self):
+        master = self.cache / "master.swiftdeps"
+        master.write_text("master")
+        subdir = self.sources / "Removed"
+        subdir.mkdir()
+        extra = subdir / "Extra.swift"
+        extra.write_text("let extra = 1\n")
+        self.prepare()
+        self.assertTrue((self.cache / "Removed").is_dir())
+        self.complete_outputs()
+        for suffix in [".d", ".dia"]:
+            (self.cache / "Removed" / ("Extra" + suffix)).write_text("cached")
+
+        extra.unlink()
+        subdir.rmdir()
+        self.prepare()
+
+        for suffix in [".o", ".swiftdeps", ".d", ".dia"]:
+            self.assertFalse((self.cache / "Removed" / ("Extra" + suffix)).exists())
+        self.assertFalse((self.cache / "Removed").exists())
+        self.assertTrue(master.exists())
+        self.assertTrue((self.cache / "main.o").exists())
+        self.assertTrue((self.cache / "main.swiftdeps").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,7 +25,7 @@ final class ProbeLog: @unchecked Sendable {
         var at: TimeInterval
         var date: Date
         var category: String
-        var message: String
+        var message: () -> String
     }
 
     private let lock = NSLock()
@@ -39,6 +39,7 @@ final class ProbeLog: @unchecked Sendable {
     private var keys: [String] = []
     private var states: [String: String] = [:]
     private var recent: [Line] = []
+    private var recentHead = 0
     private var detailUntil = -TimeInterval.infinity
 
     init(config: LoggingConfig = Configuration.logging,
@@ -51,7 +52,7 @@ final class ProbeLog: @unchecked Sendable {
     /// One probe result. `state` is what makes it worth a line of its own when it changes (a
     /// verdict, a health band); `ms` and `detail` vary freely and appear in the summary.
     func record(_ category: String, key: String, state: String, ms: Double? = nil, detail: String? = nil,
-                at date: Date = Date(), now: TimeInterval = BandwidthClock.now(), _ message: @autoclosure () -> String) {
+                at date: Date = Date(), now: TimeInterval = BandwidthClock.now(), _ message: @autoclosure @escaping () -> String) {
         lock.lock(); defer { lock.unlock() }
         summarizeIfDue(at: date, now: now)
         let changed = states[key] != state
@@ -62,15 +63,23 @@ final class ProbeLog: @unchecked Sendable {
         if let ms, tallies[tally]?.values.count ?? 0 < Self.maxValues { tallies[tally]?.values.append(ms) }
         tallies[tally]?.detail = detail
         if changed {
-            event(category, message(), at: date, now: now)
+            event(category, message, at: date, now: now)
         } else if now < detailUntil {
             sink(category, message(), date)
         } else {
-            recent.append(Line(at: now, date: date, category: category, message: message()))
+            recent.append(Line(at: now, date: date, category: category, message: message))
             let oldest = now - detailWindow
-            if recent.count > Self.maxRecent || recent.first.map({ $0.at < oldest }) == true {
-                recent.removeAll { $0.at < oldest }
-                if recent.count > Self.maxRecent { recent.removeFirst(recent.count - Self.maxRecent) }
+            while recentHead < recent.count, recent[recentHead].at < oldest {
+                recentHead += 1
+            }
+            let overflow = (recent.count - recentHead) - Self.maxRecent
+            if overflow > 0 { recentHead += overflow }
+            if recentHead == recent.count {
+                recent.removeAll(keepingCapacity: true)
+                recentHead = 0
+            } else if recentHead >= Self.maxRecent || (recentHead >= 64 && recentHead * 2 >= recent.count) {
+                recent.removeFirst(recentHead)
+                recentHead = 0
             }
         }
     }
@@ -79,7 +88,7 @@ final class ProbeLog: @unchecked Sendable {
     func notable(_ category: String, at date: Date = Date(), now: TimeInterval = BandwidthClock.now(), _ message: String) {
         lock.lock(); defer { lock.unlock() }
         summarizeIfDue(at: date, now: now)
-        event(category, message, at: date, now: now)
+        event(category, { message }, at: date, now: now)
     }
 
     /// Writes the summary collected so far, e.g. before the app quits.
@@ -88,13 +97,17 @@ final class ProbeLog: @unchecked Sendable {
         summarize(at: date, now: now)
     }
 
-    private func event(_ category: String, _ message: String, at date: Date, now: TimeInterval) {
+    private func event(_ category: String, _ message: () -> String, at date: Date, now: TimeInterval) {
         let oldest = now - detailWindow
-        for line in recent where line.at >= oldest {
-            sink(line.category, line.message + Self.recalledMark, line.date)
+        for index in recentHead..<recent.count {
+            let line = recent[index]
+            if line.at >= oldest {
+                sink(line.category, line.message() + Self.recalledMark, line.date)
+            }
         }
         recent.removeAll(keepingCapacity: true)
-        sink(category, message, date)
+        recentHead = 0
+        sink(category, message(), date)
         detailUntil = now + detailWindow
     }
 

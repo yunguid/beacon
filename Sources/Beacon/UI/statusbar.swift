@@ -49,6 +49,15 @@ enum StatusIcon: CaseIterable {
         case .offline: return "network.slash"
         }
     }
+
+    var accessibilityState: String {
+        switch self {
+        case .good: return "connected"
+        case .trouble: return "warning"
+        case .offline: return "offline"
+        case .measuring: return "measuring"
+        }
+    }
 }
 
 /// Where macOS has put the item. It hides one that has no room, and tells nobody.
@@ -72,6 +81,7 @@ struct MenuBarPlace: Equatable {
 final class StatusBarRenderer {
     private static let statusFont = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
     private static let statusAttrs: [NSAttributedString.Key: Any] = [.font: statusFont, .foregroundColor: NSColor.black]
+    private static let digitWidth: CGFloat = ("0" as NSString).size(withAttributes: statusAttrs).width
     /// Gap between fields, with a separator line in the middle; an arrow hugs its number.
     private static let statusGap: CGFloat = 9
     private static let separatorAlpha: CGFloat = 0.3
@@ -97,6 +107,7 @@ final class StatusBarRenderer {
             var phase: Int
         }
         var appearance: Appearance
+        var textWidths: [CGFloat]
         var slots: [CGFloat]
         var width: CGFloat
     }
@@ -121,16 +132,66 @@ final class StatusBarRenderer {
                             rowStart: screen.auxiliaryTopRightArea?.minX ?? screen.frame.midX)
     }
 
+    static func accessibilityDescription(icon: StatusIcon, help: String) -> String {
+        guard !help.isEmpty else { return "Beacon: \(icon.accessibilityState)" }
+        switch icon {
+        case .good:
+            return help
+        case .trouble:
+            return help.localizedCaseInsensitiveContains("warning") ? help : "\(help), warning"
+        case .offline:
+            return help.localizedCaseInsensitiveContains("offline") ? help : "\(help), offline"
+        case .measuring:
+            return help.localizedCaseInsensitiveContains("measuring") ? help : "\(help), measuring"
+        }
+    }
+
+    static func accessibilityDescription(lat: String, health: String, down: String, up: String,
+                                         showThroughput: Bool, calibrating: Bool, hasWarning: Bool) -> String {
+        if lat == "…" && calibrating {
+            return "Beacon: measuring"
+        }
+        var parts: [String] = []
+        if lat == "✕" {
+            parts.append("offline")
+        } else if lat == "…" {
+            parts.append("measuring")
+        } else if !lat.isEmpty {
+            parts.append("latency \(lat)")
+        }
+        let cleanHealth = health.replacingOccurrences(of: "⚠", with: "").trimmingCharacters(in: .whitespaces)
+        if calibrating {
+            parts.append("health measuring")
+        } else if !cleanHealth.isEmpty && cleanHealth != Self.calibratingText {
+            parts.append("health \(cleanHealth)")
+        }
+        if hasWarning || health.contains("⚠") {
+            parts.append("warning")
+        }
+        if showThroughput {
+            parts.append("download \(down), upload \(up)")
+        }
+        return parts.isEmpty ? "Beacon" : "Beacon: " + parts.joined(separator: ", ")
+    }
+
     func render(icon: StatusIcon, help: String) {
         guard let button = statusItem.button else { return }
         if button.toolTip != help { button.toolTip = help }
-        guard paintedIcon != icon else { return }
+        let description = Self.accessibilityDescription(icon: icon, help: help)
+        if button.accessibilityLabel() != description { button.setAccessibilityLabel(description) }
+        if paintedIcon == icon {
+            if button.image?.accessibilityDescription != description {
+                button.image?.accessibilityDescription = description
+            }
+            return
+        }
         paintedIcon = icon
         painted = nil
         statusWidth = StableWidth()
         setSpinning(false)
-        let image = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: "Beacon")?
+        let image = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: description)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .medium))
+        image?.accessibilityDescription = description
         image?.isTemplate = true
         button.appearsDisabled = icon == .measuring
         statusItem.length = ceil(max(18, image?.size.width ?? 0))
@@ -162,6 +223,11 @@ final class StatusBarRenderer {
         let item = statusItem
         guard let button = item.button else { return }
         lastStatus = (lat, health, down, up)
+        let description = Self.accessibilityDescription(
+            lat: lat, health: health, down: down, up: up,
+            showThroughput: showThroughput, calibrating: calibrating, hasWarning: hasWarning
+        )
+        if button.accessibilityLabel() != description { button.setAccessibilityLabel(description) }
         var fields = [(lat, "999ms"), (health, hasWarning ? "100% ⚠" : "100%")]
         if showThroughput { fields += [(down + "↓", "999K↓"), (up + "↑", "999K↑")] }
         func width(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: Self.statusAttrs).width }
@@ -170,30 +236,46 @@ final class StatusBarRenderer {
                                             calibrating: calibrating, phase: calibrating ? spinnerPhase % 12 : 0)
         // This runs several times a second with the same values; measure text only when it changes.
         let unchanged = painted?.appearance == appearance
-        let slots = unchanged ? painted!.slots : fields.map { max(width($0.0), width($0.1)) }
+        let textWidths: [CGFloat]
+        let slots: [CGFloat]
+        if unchanged, let existing = painted {
+            textWidths = existing.textWidths
+            slots = existing.slots
+        } else {
+            textWidths = fields.map { width($0.0) }
+            slots = zip(textWidths, fields).map { max($0, width($1.1)) }
+        }
         let content = ceil(slots.reduce(0, +) + Self.statusGap * CGFloat(fields.count - 1))
         // Still called when nothing changed: a pending shrink completes with the passage of time.
         let w = CGFloat(statusWidth.fit(Double(content), now: BandwidthClock.now()))
-        if unchanged, painted?.width == w, button.image != nil { return }
-        painted = Painted(appearance: appearance, slots: slots, width: w)
+        if unchanged, painted?.width == w, button.image != nil {
+            if button.image?.accessibilityDescription != description {
+                button.image?.accessibilityDescription = description
+            }
+            return
+        }
+        painted = Painted(appearance: appearance, textWidths: textWidths, slots: slots, width: w)
         let angle = CGFloat(appearance.phase) * 30
+        let digitWidth = Self.digitWidth
+        let drawnFields = zip(zip(fields.map(\.0), textWidths), slots).map { ($0.0, $0.1, $1) }
         let img = NSImage(size: NSSize(width: w, height: 18), flipped: false) { _ in
             var edge = w - content
-            for (i, ((s, _), slot)) in zip(fields, slots).enumerated() {
+            for (i, (s, textWidth, slot)) in drawnFields.enumerated() {
                 if i > 0 {
                     NSColor.black.withAlphaComponent(Self.separatorAlpha).setFill()
                     NSRect(x: (edge - Self.statusGap / 2).rounded() - 0.5, y: 4, width: 1, height: 10).fill()
                 }
                 edge += slot
-                let x = edge - width(s)
+                let x = edge - textWidth
                 (s as NSString).draw(at: NSPoint(x: x, y: 2), withAttributes: Self.statusAttrs)
                 if i == 1 && calibrating {
-                    Self.drawSpinner(center: NSPoint(x: x - width("0"), y: 9), angle: angle)
+                    Self.drawSpinner(center: NSPoint(x: x - digitWidth, y: 9), angle: angle)
                 }
                 edge += Self.statusGap
             }
             return true
         }
+        img.accessibilityDescription = description
         img.isTemplate = true
         item.length = w
         button.image = img
@@ -211,12 +293,15 @@ final class StatusBarRenderer {
 
     private func setSpinning(_ on: Bool) {
         if on, spinnerTimer == nil {
-            let t = Timer(timeInterval: 1 / Self.spinnerFPS, repeats: true) { [weak self] _ in
+            let interval = 1 / Self.spinnerFPS
+            let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
                 guard let self else { return }
+                if self.statusItem.button?.window?.occlusionState.contains(.visible) == false { return }
                 self.spinnerPhase += 1
                 let s = self.lastStatus
                 self.paintStatus(lat: s.lat, health: s.health, down: s.down, up: s.up)
             }
+            t.tolerance = interval * 0.25
             RunLoop.main.add(t, forMode: .common)
             spinnerTimer = t
         } else if !on {

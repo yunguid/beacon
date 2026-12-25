@@ -82,22 +82,42 @@ enum BandwidthCounterReader {
         return .ethernet(String(decoding: name, as: UTF8.self))
     }
 
-    /// Fetches a route dump, retrying when the interface list grows between the size query and
-    /// the data query. Re-querying the required size on every attempt handles repeated growth.
+    private final class RouteScratch: @unchecked Sendable {
+        let lock = NSLock()
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+    }
+
+    private static let routeScratch = RouteScratch()
+
+    /// Fetches a route dump using a locked persistent scratch buffer, trying one `sysctl` first
+    /// and querying the required size only on `ENOMEM` when the interface list outgrows it.
     static func routeDump() -> Data? {
         var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+        routeScratch.lock.lock()
+        defer { routeScratch.lock.unlock() }
         for _ in 0..<4 {
-            var size = 0
-            guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size >= 0 else { return nil }
-            if size == 0 { return Data() }
-
-            var bytes = [UInt8](repeating: 0, count: size)
-            var actualSize = size
-            let result = bytes.withUnsafeMutableBytes { rawBytes -> Int32 in
+            var actualSize = routeScratch.buffer.count
+            let result = routeScratch.buffer.withUnsafeMutableBytes { rawBytes -> Int32 in
                 sysctl(&mib, u_int(mib.count), rawBytes.baseAddress, &actualSize, nil, 0)
             }
-            if result == 0 { return Data(bytes.prefix(actualSize)) }
+            if result == 0 {
+                guard actualSize >= 0 else { return nil }
+                if actualSize == 0 { return Data() }
+                let count = min(actualSize, routeScratch.buffer.count)
+                return routeScratch.buffer.withUnsafeBytes { rawBytes in
+                    guard let base = rawBytes.baseAddress else { return Data() }
+                    return Data(bytes: base, count: count)
+                }
+            }
             guard errno == ENOMEM else { return nil }
+            var needed = 0
+            guard sysctl(&mib, u_int(mib.count), nil, &needed, nil, 0) == 0, needed >= 0 else { return nil }
+            if needed == 0 { return Data() }
+            let target = max(needed, routeScratch.buffer.count)
+            let grown = target + max(4096, target / 8)
+            if grown > routeScratch.buffer.count {
+                routeScratch.buffer = [UInt8](repeating: 0, count: grown)
+            }
         }
         return nil
     }

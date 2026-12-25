@@ -20,12 +20,13 @@ extension AppDelegate {
     private var speedTestWait: TimeInterval { speedTestRunning ? 0 : max(0, speedTestCooldownUntil - BandwidthClock.now()) }
 
     func speedActionTitle() -> String {
+        if speedTestCancelling { return "Cancelling…" }
         if speedTestRunning { return "Cancel speed test" }
         if speedTestWait > 0 { return "Wait \(Int(ceil(speedTestWait)))s before retesting" }
         return pathIsLowData ? "Run speed test (Low Data Mode)" : "Run speed test"
     }
 
-    var canRunSpeedTest: Bool { hasResolvedIdentity && speedTestWait == 0 }
+    var canRunSpeedTest: Bool { hasResolvedIdentity && !speedTestCancelling && speedTestWait == 0 }
 
     func updateSpeedAction() {
         speedActionItem?.title = speedActionTitle()
@@ -40,8 +41,11 @@ extension AppDelegate {
     @objc func runSpeedTest() {
         guard hasResolvedIdentity else { return }
         if speedTestRunning {
+            guard !speedTestCancelling else { return }
+            speedTestCancelling = true
             speedControl?.cancel()
             speedItem?.content = .detail(.result, "Cancelling…")
+            updateSpeedAction()
             return showRows()
         }
         guard speedTestWait == 0 else { return updateSpeedAction() }
@@ -50,6 +54,7 @@ extension AppDelegate {
         let control = SpeedTestControl()
         speedControl = control
         speedTestRunning = true
+        speedTestCancelling = false
         speedResultExpiresAt = nil
         speedItem?.content = Self.speedTestStarts
         updateSpeedTestRow()
@@ -90,6 +95,7 @@ extension AppDelegate {
                 guard let self else { return }
                 if !self.identity.sameNetwork(as: testIdentity) { result.networkChanged = true }
                 self.speedTestRunning = false
+                self.speedTestCancelling = false
                 self.speedControl = nil
                 // Cycles that overlapped the test measured our own traffic.
                 self.watch.speedTest(isRunning: false, at: Date())

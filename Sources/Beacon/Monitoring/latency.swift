@@ -321,9 +321,9 @@ enum Latency {
             return InternetCheck(outcome: .failed(noIPv6RouteReason), seconds: 0)
         }
         guard let request = websiteRequest(site) else { return InternetCheck(outcome: .unmeasured("bad address"), seconds: 0) }
-        let t0 = Date()
+        let t0 = BandwidthClock.now()
         let reply = fetchDirectly(request, family: family, timeout: internetWait)
-        return judge(reply, from: site, seconds: Date().timeIntervalSince(t0))
+        return judge(reply, from: site, seconds: max(0, BandwidthClock.now() - t0))
     }
 
     /// No cookies and no local cache. The nonce and the no-cache header also avoid cached copies
@@ -374,6 +374,7 @@ enum Latency {
         let fd = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else { return true }
         defer { close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var address = sockaddr_in6()
         address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
         address.sin6_family = sa_family_t(AF_INET6)
@@ -486,7 +487,14 @@ enum Latency {
 
     /// One ICMP echo, sent in-process (see icmp.swift); `/sbin/ping` only if ICMP sockets are unavailable.
     static func ping(_ host: String, timeoutMs: Int) -> PingOutcome {
-        if host.contains(":") { return IPv6Pinger.ping(host, timeoutMs: timeoutMs) }
+        if host.contains(":") {
+            let outcome = IPv6Pinger.ping(host, timeoutMs: timeoutMs)
+            if case .reply(let r) = outcome {
+                guard let ms = finiteNonNeg(r.ms) else { return .unmeasured("bad RTT") }
+                return .reply(EchoReply(ms: ms, hops: r.hops))
+            }
+            return outcome
+        }
         // A name that does not resolve is a DNS problem, not packet loss.
         guard let address = resolveIPv4(host) else { return .unmeasured("unresolved") }
         switch ICMPPinger.shared.ping(address, timeoutMs: timeoutMs) {
@@ -653,7 +661,7 @@ enum Latency {
         req.setValue(HTTPHeader.identityEncoding, forHTTPHeaderField: HTTPHeader.acceptEncoding)
         req.setValue(HTTPHeader.noCache, forHTTPHeaderField: HTTPHeader.cacheControl)
 
-        let t0 = Date()
+        let t0 = BandwidthClock.now()
         let sem = DispatchSemaphore(value: 0)
         // A late completion after our timeout must not race with this thread's read.
         let reply = Locked<(status: Int, body: Data?)>((0, nil))
@@ -670,7 +678,7 @@ enum Latency {
         guard (200..<300).contains(status),
               let data = body, let text = String(data: data, encoding: .utf8),
               isCloudflareTrace(text) else { return nil }
-        return finiteNonNeg(Date().timeIntervalSince(t0) * 1000)
+        return finiteNonNeg((BandwidthClock.now() - t0) * 1000)
     }
 }
 

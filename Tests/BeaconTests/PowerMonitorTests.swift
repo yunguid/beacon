@@ -44,5 +44,6 @@ import Testing
         #expect(released == nil)
         let source = try #require(events)
         #expect(!CFRunLoopContainsSource(CFRunLoopGetMain(), source, .commonModes))
+        #expect(!CFRunLoopSourceIsValid(source))
     }
 }

@@ -240,16 +240,24 @@ final class LiveProbes {
         self.pace = pace
         // A wake may come this much before its time, to share it with other jobs.
         let slack = pace * Configuration.wake.earlyShare
-        if let target = identity.localRouter, router.start(at: now, interval: config.localConfirmationInterval - slack) {
+        let routerInterval = config.localConfirmationInterval
+        let routerSlack = min(slack, routerInterval * Configuration.wake.earlyShare)
+        if let target = identity.localRouter, router.start(at: now, interval: routerInterval - routerSlack) {
             work({ self.transport.local(target, epoch, pace) }) { result in
                 self.router.finish()
                 guard self.epoch == epoch, let result else { return }
                 let at = self.clock(), source = "router \(result.method.rawValue)"
-                if case .reply(let r) = result.outcome { self.signs.answered(source, ms: r.ms, at: at) }
-                else { self.signs.failed(source, at: at) }
-                if result.method == .icmp, case .reply(let r) = result.outcome {
-                    self.gateway = (r.ms, at, pace, target.address.contains(":") ? .ipv6 : .ipv4)
-                } else { self.gateway = nil }
+                switch result.outcome {
+                case .reply(let r):
+                    self.signs.answered(source, ms: r.ms, at: at)
+                    if result.method == .icmp {
+                        self.gateway = (r.ms, at, pace, target.address.contains(":") ? .ipv6 : .ipv4)
+                    } else {
+                        self.gateway = nil
+                    }
+                case .lost, .unmeasured:
+                    self.signs.failed(source, at: at)
+                }
                 self.receive?(epoch, .router(result))
                 self.updateTrouble(at: at)
             }

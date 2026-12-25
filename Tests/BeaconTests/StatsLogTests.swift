@@ -201,4 +201,198 @@ private func write(_ text: String, to url: URL) throws {
             #expect(Set(lines) == expected)
         }
     }
+
+    @Test func appendWithEmptyLinesDoesNoDiskIO() throws {
+        try withTemporaryDirectory { directory in
+            let log = StatsLog(maxBytes: 64, retainedBytes: 32, chunkSize: 8)
+            let missingDir = directory.appendingPathComponent("never-created", isDirectory: true)
+            let missingURL = missingDir.appendingPathComponent("stats.jsonl")
+            let compactedMissing = try log.append([], to: missingURL)
+            #expect(!compactedMissing)
+            #expect(!FileManager.default.fileExists(atPath: missingDir.path))
+            #expect(!FileManager.default.fileExists(atPath: missingURL.path))
+
+            let existingURL = directory.appendingPathComponent("partial.jsonl")
+            try write("one\npartial", to: existingURL)
+            let before = try FileManager.default.attributesOfItem(atPath: existingURL.path)[.systemFileNumber] as? NSNumber
+            let compactedExisting = try log.append([], to: existingURL)
+            let after = try FileManager.default.attributesOfItem(atPath: existingURL.path)[.systemFileNumber] as? NSNumber
+            #expect(!compactedExisting)
+            #expect(before == after)
+            #expect(try contents(of: existingURL) == "one\npartial")
+        }
+    }
+}
+
+@Suite struct StatsEventsSanitizationTests {
+    @Test func jsonLineSanitizesNonFiniteAndNestedValuesWithoutCrashing() throws {
+        let payload: [String: Any] = [
+            "nan": Double.nan,
+            "pos_inf": Double.infinity,
+            "neg_inf": -Double.infinity,
+            "float_nan": Float.nan,
+            "float_inf": Float.infinity,
+            "ns_nan": NSNumber(value: Double.nan),
+            "flag_true": true,
+            "flag_false": false,
+            "count": 7,
+            "label": "ok",
+            "empty": NSNull(),
+            "nested_dict": [
+                "bad": Double.nan,
+                "inf": Double.infinity,
+                "good": 42.5,
+                "flag": true
+            ] as [String: Any],
+            "nested_array": [
+                1.0,
+                Double.nan,
+                -Double.infinity,
+                ["deep": Double.infinity] as [String: Any]
+            ] as [Any]
+        ]
+
+        let line = try #require(jsonLine(payload))
+        let parsed = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        #expect(parsed["nan"] is NSNull)
+        #expect(parsed["pos_inf"] is NSNull)
+        #expect(parsed["neg_inf"] is NSNull)
+        #expect(parsed["float_nan"] is NSNull)
+        #expect(parsed["float_inf"] is NSNull)
+        #expect(parsed["ns_nan"] is NSNull)
+        #expect(parsed["flag_true"] as? Bool == true)
+        #expect(parsed["flag_false"] as? Bool == false)
+        #expect(parsed["count"] as? Int == 7)
+        #expect(parsed["label"] as? String == "ok")
+        #expect(parsed["empty"] is NSNull)
+
+        let dict = try #require(parsed["nested_dict"] as? [String: Any])
+        #expect(dict["bad"] is NSNull)
+        #expect(dict["inf"] is NSNull)
+        #expect(dict["good"] as? Double == 42.5)
+        #expect(dict["flag"] as? Bool == true)
+
+        let array = try #require(parsed["nested_array"] as? [Any])
+        #expect(array.count == 4)
+        #expect(array[0] as? Double == 1.0)
+        #expect(array[1] is NSNull)
+        #expect(array[2] is NSNull)
+        let deep = try #require(array[3] as? [String: Any])
+        #expect(deep["deep"] is NSNull)
+
+        // Unsupported non-JSON objects fail cleanly with nil instead of throwing an ObjC exception.
+        #expect(jsonLine(["unsupported": Date()]) == nil)
+    }
+
+    @Test func statsSnapshotsSanitizeNonFiniteDoubles() throws {
+        let identity = Identity(iface: "en0", type: NetType.wifi, network: "Example Network",
+                                bssid: "02:00:00:00:00:01", router: "192.0.2.1",
+                                rssi: -60, noise: -92, txRate: .nan, channel: 36,
+                                localRouter: LocalRouter(interface: "en0", address: "192.0.2.1"))
+        let badReport = HealthReport(score: 50, loss: .nan, jitterMs: .infinity, latencyMs: -.infinity)
+
+        let sampleObj = buildSampleJSON(id: identity, secs: .nan, latMs: .infinity, latMin: -.infinity, latMax: .nan,
+                                        latSrc: "icmp", gwMs: .nan, loss: .infinity, rejected: 0,
+                                        down: .nan, up: .infinity, downPeak: -.infinity, upPeak: .nan,
+                                        health: 50, localHealth: badReport, localMethod: .icmp)
+        let sampleLine = try #require(jsonLine(sampleObj))
+        let sampleParsed = try #require(JSONSerialization.jsonObject(with: Data(sampleLine.utf8)) as? [String: Any])
+        for key in ["secs", "lat_ms", "lat_min", "lat_max", "gw_ms", "loss", "tx_rate_mbps",
+                    "down_Bps", "up_Bps", "down_peak_Bps", "up_peak_Bps",
+                    "local_loss", "local_jitter_ms", "local_latency_ms"] {
+            #expect(sampleParsed[key] is NSNull, "expected NSNull for \(key)")
+        }
+
+        var healthConfig = HealthConfig()
+        healthConfig.window = .infinity
+        healthConfig.recencyHalfLife = .nan
+        var monitoringConfig = MonitoringConfig()
+        monitoringConfig.reconnectWindow = -.infinity
+        let healthSnapshot = HealthStatsSnapshot(report: badReport, transport: badReport, local: badReport,
+                                                 reconnects5m: 0, recentTrouble: [], webChecksFresh: true,
+                                                 config: healthConfig, monitoring: monitoringConfig)
+        let healthLine = try #require(jsonLine(healthSnapshot.json))
+        let healthParsed = try #require(JSONSerialization.jsonObject(with: Data(healthLine.utf8)) as? [String: Any])
+        for key in ["health_loss", "health_jitter_ms", "health_latency_ms",
+                    "health_window_s", "health_weight_half_life_s", "reconnect_window_s"] {
+            #expect(healthParsed[key] is NSNull, "expected NSNull for \(key)")
+        }
+
+        var speedResult = SpeedTestResult()
+        speedResult.idleLatencyMs = .nan
+        speedResult.elapsed = .infinity
+        speedResult.download = SpeedPhaseResult(direction: .download, bytes: 1000, mbps: .nan,
+                                                streams: 2, loadedLatencyMs: .infinity)
+        let speedLine = try #require(jsonLine(SpeedTestStatsSnapshot(result: speedResult, identity: identity).json))
+        let speedParsed = try #require(JSONSerialization.jsonObject(with: Data(speedLine.utf8)) as? [String: Any])
+        for key in ["idle_latency_ms", "duration_s", "down_mbps", "down_loaded_latency_ms"] {
+            #expect(speedParsed[key] is NSNull, "expected NSNull for \(key)")
+        }
+    }
+}
+
+@Suite(.serialized) struct DiagLogSafetyTests {
+    @Test func createsBeaconLogWithOwnerOnlyPermissions() throws {
+        try withTemporaryDirectory { directory in
+            let log = DiagLog(directory: directory, maxFileBytes: 100_000, archives: 1)
+            log.enable()
+            log.info("test", "private network details")
+            log.flush()
+            let permissions = try FileManager.default.attributesOfItem(atPath: log.fileURL.path)[.posixPermissions] as? Int
+            #expect(permissions == 0o600)
+        }
+    }
+
+    @Test func throttledMessagesUseMonotonicClockAcrossBackwardWallClockSteps() throws {
+        try withTemporaryDirectory { directory in
+            var config = LoggingConfig()
+            config.diagnosticThrottleInterval = 0.05
+            let log = DiagLog(directory: directory, config: config)
+            log.enable()
+            log.log(.warn, "test", "first-warning", throttleKey: "monotonic-key", at: Date(timeIntervalSince1970: 2_000_000_000))
+            // Forward wall-clock jump within monotonic throttle interval stays suppressed.
+            log.log(.warn, "test", "suppressed-warning", throttleKey: "monotonic-key", at: Date(timeIntervalSince1970: 2_000_001_000))
+            Thread.sleep(forTimeInterval: 0.08)
+            // Backward wall-clock step after monotonic interval elapses must not silence warnings.
+            log.log(.warn, "test", "after-backward-step", throttleKey: "monotonic-key", at: Date(timeIntervalSince1970: 1_000_000_000))
+            log.flush()
+
+            let text = try contents(of: log.fileURL)
+            #expect(text.contains("first-warning"))
+            #expect(!text.contains("suppressed-warning"))
+            #expect(text.contains("after-backward-step"))
+        }
+    }
+
+    @Test func deinitClosesOpenFileDescriptor() throws {
+        try withTemporaryDirectory { directory in
+            let before = ResourceUsage.openFileDescriptors()
+            for index in 0..<25 {
+                let sub = directory.appendingPathComponent("run-\(index)", isDirectory: true)
+                weak var released: DiagLog?
+                do {
+                    let log = DiagLog(directory: sub, maxFileBytes: 100_000, archives: 1)
+                    released = log
+                    log.enable()
+                    log.info("test", "entry \(index)")
+                    log.flush()
+                }
+                #expect(released == nil)
+            }
+            if let before, let after = ResourceUsage.openFileDescriptors() {
+                #expect(after - before < 10, "25 released DiagLog instances grew open fds by \(after - before)")
+            }
+        }
+    }
+
+    @Test func watchdogRepeatedStartAndDeinitDoNotLeak() {
+        weak var released: Watchdog?
+        do {
+            let watchdog = Watchdog()
+            released = watchdog
+            watchdog.start()
+            watchdog.start()
+        }
+        #expect(released == nil)
+    }
 }

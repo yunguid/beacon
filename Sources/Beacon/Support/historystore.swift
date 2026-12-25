@@ -49,7 +49,7 @@ final class HistoryStore: HistoryReading, HistoryRecording, @unchecked Sendable 
     }
 
     func record(_ point: HistoryPoint) {
-        guard point.seconds > 0 else { return }
+        guard point.seconds.isFinite, point.seconds > 0 else { return }
         pointLog.add(PointLine(point))
     }
 
@@ -141,7 +141,8 @@ private final class HistoryLog<Line: HistoryLine>: @unchecked Sendable {
     private let config: HistoryStoreConfig
     private let linesPerWrite: Int
     private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
+    /// Owned exclusively by `queue` (used in `newestInFile`).
+    private let queueDecoder: JSONDecoder
     /// Does all writing. The main thread never waits for it, except in `flush` at quit.
     private let queue = DispatchQueue(label: "beacon.history", qos: .utility, autoreleaseFrequency: .workItem)
     private let timer: DispatchSourceTimer
@@ -156,9 +157,9 @@ private final class HistoryLog<Line: HistoryLine>: @unchecked Sendable {
         self.config = config
         self.linesPerWrite = linesPerWrite
         log = StatsLog(maxBytes: maxBytes)
+        queueDecoder = Self.makeDecoder()
         encoder.dateEncodingStrategy = .secondsSince1970
         encoder.outputFormatting = .sortedKeys
-        decoder.dateDecodingStrategy = .secondsSince1970
         timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .distantFuture)
         timer.setEventHandler { [weak self] in self?.write() }
@@ -183,14 +184,15 @@ private final class HistoryLog<Line: HistoryLine>: @unchecked Sendable {
     /// Every line in the range, its end excluded, in the order of recording.
     func forEachLine(in range: DateInterval, _ body: (Line) -> Void) throws {
         let start = range.start.timeIntervalSince1970, end = range.end.timeIntervalSince1970
+        let decoder = Self.makeDecoder()
         func take(_ line: Line) {
             if line.at >= start, line.at < end { body(line) }
         }
         // No write is under way on the queue, so each line is either in the file or waiting.
         let (reader, waiting) = try queue.sync { (try StatsLogReader(url: url), linesWaiting()) }
         if let reader {
-            let offset = try reader.offset { line in decode(line).map { max($0.at, $0.after ?? $0.at) < start } }
-            try reader.forEachLine(from: offset) { if let line = decode($0) { take(line) } }
+            let offset = try reader.offset { line in Self.decode(line, using: decoder).map { max($0.at, $0.after ?? $0.at) < start } }
+            try reader.forEachLine(from: offset) { if let line = Self.decode($0, using: decoder) { take(line) } }
         }
         waiting.forEach(take)
     }
@@ -231,17 +233,25 @@ private final class HistoryLog<Line: HistoryLine>: @unchecked Sendable {
     private func newestInFile() throws -> Double {
         guard let reader = try StatsLogReader(url: url) else { return -.infinity }
         var last: Line?
-        try reader.forEachLine(from: reader.size - 4096) { last = decode($0) ?? last }
+        try reader.forEachLine(from: reader.size - 4096) { last = Self.decode($0, using: queueDecoder) ?? last }
         // A last line without `after` is the newest one. Otherwise the clock was set back, and
         // only the whole file tells whether the later lines are still there.
         if let last, last.after == nil { return last.at }
         var newest = -Double.infinity
-        try reader.forEachLine { newest = max(newest, decode($0)?.at ?? newest) }
+        try reader.forEachLine { newest = max(newest, Self.decode($0, using: queueDecoder)?.at ?? newest) }
         return newest
     }
 
+    private static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return decoder
+    }
+
     /// nil for a line that is damaged or from another version.
-    private func decode(_ line: UnsafeRawBufferPointer) -> Line? {
-        try? decoder.decode(Line.self, from: Data(line))
+    private static func decode(_ line: UnsafeRawBufferPointer, using decoder: JSONDecoder) -> Line? {
+        guard !line.isEmpty, let base = line.baseAddress else { return nil }
+        let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: line.count, deallocator: .none)
+        return try? decoder.decode(Line.self, from: data)
     }
 }

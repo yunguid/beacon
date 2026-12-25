@@ -68,4 +68,60 @@ import Testing
         c.log.flush(at: at.addingTimeInterval(56), now: 56)
         #expect(c.lines.count == 4)
     }
+
+    @Test func suppressedHealthyLinesDoNotEvaluateMessageUnlessRecalled() {
+        let c = Capture()
+        var evaluated: [Int] = []
+        func record(_ second: Int, state: String = "reply") {
+            let t = TimeInterval(second)
+            func build() -> String {
+                evaluated.append(second)
+                return "target \(state) @\(second)"
+            }
+            c.log.record("probe", key: "1.1.1.1", state: state, ms: 10,
+                         at: Date(timeIntervalSince1970: t), now: t, build())
+        }
+        record(0)
+        record(3)
+        #expect(evaluated == [0, 3])
+        // Healthy repeats past detailWindow (30s) stay lazy until recalled.
+        record(35)
+        record(40)
+        record(45)
+        #expect(evaluated == [0, 3])
+        // Pruning an expired entry (35 < 70 - 30) drops it without evaluating its closure.
+        record(70)
+        #expect(evaluated == [0, 3])
+        // A state change recalls only unexpired entries (45, 70) and evaluates each once.
+        record(72, state: "lost")
+        #expect(evaluated == [0, 3, 45, 70, 72])
+        #expect(c.messages.contains("target reply @45" + ProbeLog.recalledMark))
+        #expect(c.messages.contains("target reply @70" + ProbeLog.recalledMark))
+        #expect(c.messages.last == "target lost @72")
+        #expect(!c.messages.contains { $0.contains("@35") || $0.contains("@40") })
+    }
+
+    @Test func recentRingBoundsCountAndCompactsLazily() {
+        let c = Capture()
+        var evaluated: [Int] = []
+        c.log.record("probe", key: "1.1.1.1", state: "reply", ms: 10,
+                     at: Date(timeIntervalSince1970: 0), now: 0, "initial")
+        for index in 0..<400 {
+            let t = 30.0 + Double(index) * 0.05
+            func build() -> String {
+                evaluated.append(index)
+                return "reply #\(index)"
+            }
+            c.log.record("probe", key: "1.1.1.1", state: "reply", ms: 10,
+                         at: Date(timeIntervalSince1970: t), now: t, build())
+        }
+        #expect(evaluated.isEmpty)
+        c.log.record("probe", key: "1.1.1.1", state: "lost", ms: nil,
+                     at: Date(timeIntervalSince1970: 50.1), now: 50.1, "lost")
+        #expect(evaluated == Array(144..<400))
+        let recalled = c.messages.filter { $0.hasSuffix(ProbeLog.recalledMark) }
+        #expect(recalled.count == 256)
+        #expect(recalled.first == "reply #144" + ProbeLog.recalledMark)
+        #expect(recalled.last == "reply #399" + ProbeLog.recalledMark)
+    }
 }
