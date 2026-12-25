@@ -5,7 +5,7 @@ Beacon is one native macOS app in one target. The folders under `Sources/Beacon/
 - [How a measurement travels](#how-a-measurement-travels)
 - [Components](#components)
 - [Substitution points](#substitution-points)
-- Design of single parts: [website checks](#website-checks), [Wi-Fi](#wi-fi), [history](#history), [history window](#history-window), [notifications](#notifications) and [App Nap](#app-nap)
+- Design of single parts: [website checks](#website-checks), [Wi-Fi](#wi-fi), [history](#history), [window](#window), [notifications](#notifications) and [App Nap](#app-nap)
 - [Deliberate limits](#deliberate-limits)
 
 ## How a measurement travels
@@ -25,7 +25,7 @@ The decisions are in types that import only Foundation and get the time as a val
 
 - `main.swift` starts a command line mode or AppKit. `CLI.swift` owns the flags, the output and the exit codes. It uses the same monitoring types as the menu.
 - `AppDelegate` in `beacon.swift` connects the parts and receives the events of macOS. It owns the current network, and decides when results are discarded and when history is written.
-- `appmenu.swift` builds the menu and fills its rows. `speedtestmenu.swift` runs the speed test from the menu. Both are extensions of `AppDelegate`.
+- `appmenu.swift` builds the menu and fills its rows. `overview()` there is the one source for the rows that the menu and the window share. `speedtestmenu.swift` runs the speed test from the menu and from the window. `appwindow.swift` decides when the window opens and when Beacon is in the Dock, and has the main menu. All three are extensions of `AppDelegate`.
 
 ### Monitoring
 
@@ -56,9 +56,9 @@ The decisions are in types that import only Foundation and get the time as a val
 
 ### UI
 
-- `StatusBarRenderer` draws the menu bar item.
+- `StatusBarRenderer` draws the menu bar item: an icon, or numbers. `MenuBarStyle` is the choice of the user.
 - `MenuReadout` has the kind, heading, value, details and score of a row, and its text for VoiceOver. The views decide layout and color from the kind and the score, so a new wording does not change them. The command line modes print the same value.
-- `HistoryModel` turns points and events into everything that the history window shows. `HistoryFeed` decides when to read. `HistoryWindowController` owns the window, and `HistoryView` draws it.
+- `Overview` has the readouts for the upper part of the window, and `OverviewPane` draws them. `HistoryModel` turns points and events into everything that the lower part shows. `HistoryFeed` decides when to read. `HistoryWindowController` owns the window, and `HistoryView` draws it.
 - `Notifier` is the only file that uses the UserNotifications framework. It holds no rules.
 
 ### Shared
@@ -175,16 +175,23 @@ These values are from a release build in a Linux container that other builds wer
 
 30 days need 18.1 MB, and 90% of 24 MB is 21.6 MB. That leaves room for longer values. The file of events keeps at least 14,000 roams, which is about 400 a day. Plain JSON decoding is fast enough, so there is no parser of our own and no cache.
 
-## History window
+## Window
 
-The window, its views, the data and the timer exist only while the window is open. While it is open but hidden, there is no timer either. `HistoryFeed` runs one read at a time on its own queue. It drops a result for a range that is no longer selected.
+macOS hides a menu bar item that has no room, and tells neither the user nor the app. On a Mac with a full menu bar, opening Beacon had no visible effect at all. So opening it always opens the window, also when it runs already, and it has an icon in the Dock. The item starts as an icon, because numbers need more than twice the room.
 
-Beacon has no Dock icon, which needs some care:
+`MenuBarPlace` finds out whether the item has room, and the window says so if not. An item that has none is hidden and left of the row, for example behind the notch. A menu bar that hides itself hides the item too, but the item keeps its place in the row. In the first ten seconds every item looks hidden, so nothing is said then.
+
+The window, its views, the data and the timer exist only while the window is open. While it is open but hidden, there is no timer either, and the upper part gets no new values. `HistoryFeed` runs one read at a time on its own queue. It drops a result for a range that is no longer selected.
+
+Two cases open no window, because nobody asked for one. macOS marks the event that opens a login item, and the watchdog passes `--no-window` to the copy that it starts.
+
+`LSUIElement` in `Info.plist` starts Beacon without a Dock icon, and `updateDock` then changes the activation policy. Without the choice **Show Beacon in the Dock**, it is `.regular` only while a window is open. This needs some care:
 
 - Beacon is not the active app when its menu closes. `NSApp.activate()` alone may leave the window behind the active app. The controller therefore uses `activate(ignoringOtherApps:)` and `orderFrontRegardless()`.
-- There is no main menu for Command-W. The window handles it in `performKeyEquivalent(with:)`.
-- A menu bar app stays active without a window, and the keyboard would then go nowhere. When the last window closes, which can also be the About panel, Beacon hides itself. The previous app then becomes active again.
+- The window handles Command-W in `performKeyEquivalent(with:)`, so that it does not depend on the main menu.
+- An app stays active without a window, and the keyboard would then go nowhere. When the last window closes, which can also be the About panel, Beacon hides itself. The previous app then becomes active again.
 - The window opens on the current desktop, also beside an app in full screen.
+- **Menu** in the window opens the menu at the pointer, because the item in the menu bar may have no place on the screen.
 
 The charts have their own rules:
 

@@ -120,6 +120,72 @@ import Testing
         #expect(app.diagnosisItem?.content.detail == "No website loads · Internet loss 12% · Router loss 1%")
     }
 
+    // MARK: Window and menu bar
+
+    /// The window is the only place for them while the menu bar has no room for Beacon.
+    @Test func theWindowSaysTheSameAsTheMenu() {
+        let app = AppDelegate(), menu = app.makeMenu()
+        defer { withExtendedLifetime(menu) {} } // its rows do not keep it
+        app.updateRows()
+        #expect(app.overview().tiles.map(\.detail) == ["identifying network…", "identifying network…", "measuring…", ""])
+        #expect(!app.overview().canRunSpeedTest)
+
+        app.hasResolvedIdentity = true
+        app.setIdentity(wifi)
+        app.reports.internet = HealthReport(score: 97, loss: 0.01)
+        app.healthDisplay.add(app.reports.internet)
+        _ = app.healthDisplay.publish()
+        app.updateRows()
+        let now = app.overview()
+        #expect(now.internet.value == "97%")
+        #expect(now.tiles == [app.healthItem, app.localHealthItem, app.wifiItem, app.rateItem].compactMap { $0?.content })
+        #expect(now.diagnosis == app.diagnosisItem?.content)
+        #expect(now.canRunSpeedTest)
+        #expect(now.speedTest == nil)
+        app.speedResultExpiresAt = BandwidthClock.now() + 60
+        #expect(app.overview().speedTest == app.speedItem?.content)
+    }
+
+    @Test func theIconShowsWhetherSomethingIsWrong() {
+        let app = AppDelegate()
+        app.setIdentity(wifi)
+        #expect(app.statusIcon(hasWarning: false) == .measuring)
+        app.reports.internet = HealthReport(score: 100, loss: 0)
+        #expect(app.statusIcon(hasWarning: false) == .good)
+        #expect(app.statusIcon(hasWarning: true) == .trouble)
+        app.reports.internet = HealthReport(score: 0, loss: 1, internetReachable: false)
+        #expect(app.statusIcon(hasWarning: true) == .offline)
+        app.reports.internet = nil
+        app.identity.type = NetType.offline
+        #expect(app.statusIcon(hasWarning: false) == .offline)
+    }
+
+    /// At launch every item looks hidden, and the window must not say that the menu bar is full.
+    @Test func thePlaceOfTheIconIsUnknownAtFirst() {
+        _ = NSApplication.shared
+        let app = AppDelegate(), item = NSStatusBar.system.statusItem(withLength: 24)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        app.statusRenderer = StatusBarRenderer(statusItem: item)
+        #expect(app.menuBarPlace(at: app.launchedAt + 1) == nil)
+        #expect(!app.overview().iconHasNoRoom)
+        #expect(app.menuBarPlace(at: app.launchedAt + MenuBarPlace.settlesAfter) == app.statusRenderer?.place)
+    }
+
+    /// Whoever opens Beacon gets its window. After every login and after a restart by the watchdog it would be in the way.
+    @Test func aLoginItemAndTheWatchdogOpenNoWindow() {
+        func opening(_ reason: OSType?) -> NSAppleEventDescriptor {
+            let event = NSAppleEventDescriptor(eventClass: 0x61657674, eventID: AEEventID(kAEOpenApplication), // 'aevt'
+                                               targetDescriptor: nil, returnID: -1, transactionID: 0)
+            if let reason { event.setParam(NSAppleEventDescriptor(enumCode: reason), forKeyword: AEKeyword(keyAEPropData)) }
+            return event
+        }
+        #expect(AppDelegate.opensWindow(event: opening(nil), arguments: ["Beacon"]))
+        #expect(AppDelegate.opensWindow(event: opening(1), arguments: ["Beacon"]))
+        #expect(AppDelegate.opensWindow(event: nil, arguments: ["Beacon"]))
+        #expect(!AppDelegate.opensWindow(event: opening(OSType(keyAELaunchedAsLogInItem)), arguments: ["Beacon"]))
+        #expect(!AppDelegate.opensWindow(event: opening(nil), arguments: ["Beacon", LaunchOption.noWindow]))
+    }
+
     /// The checks go on and fail, but the fault is neither IPv4 nor the internet.
     @Test func withoutANetworkTheInternetHealthRowNamesNoOtherFault() {
         let app = AppDelegate()

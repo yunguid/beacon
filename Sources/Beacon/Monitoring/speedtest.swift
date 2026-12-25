@@ -6,7 +6,8 @@
 // under-read fast links. Per direction:
 //   1. Four connections (a single TCP flow often cannot fill a fast or lossy path) fetch or post
 //      requests that start at 64 KB and double until each takes ~0.75s (longer on high-RTT
-//      links, so gaps between requests stay small).
+//      links, so gaps between requests stay small). An upload uses eight if the download was
+//      fast, because its budget is gone before four requests at a time fill such a link.
 //   2. A meter timestamps every byte. The first second (or 4 RTTs, at most 3s) is warmup and
 //      excluded, but measurement always covers at least the last half of the bytes. Once the
 //      budget is spent, the connections drain one by one; that tail is excluded too. A budget
@@ -30,8 +31,9 @@
 // Every request reserves its full size from the budget before it starts and nothing is given
 // back, so payload bytes never exceed the budget even if requests are cut short. HTTP and TLS
 // overhead (~1–3%) is extra. The budget is 32 MB: download may use 20 MB and upload the rest
-// (at least 12 MB). Only a really fast link (≥150 Mbps when a phase runs out) may grow it,
-// once per phase, to 40 MB down and 64 MB in total, since 32 MB lasts under two seconds there.
+// (at least 12 MB). Only a fast link may grow it, once per phase, to 40 MB down and 64 MB in
+// total: one that reaches 150 Mbps when a phase runs out, or whose phase lasted less than a
+// second. Wi-Fi can need longer than 12 MB to reach half of its rate for an upload.
 // On Low Data Mode or metered networks the budget is 8 MB and never grows.
 
 import Darwin
@@ -370,6 +372,10 @@ enum SpeedTest {
             let ceiling = direction == .download ? config.maxDownloadBudget : config.maxBudgetBytes - budget.used
             let phaseBudget = ByteBudget(limit: max(0, cap))
             progress(.transfer(direction, mbps: nil))
+            var config = config
+            if direction == .upload, let down = result.download?.mbps, down >= config.fastUploadAboveMbps {
+                config.initialStreams = config.fastUploadStreams; config.maxStreams = config.fastUploadStreams
+            }
             let phase = runPhase(direction, config: config, budget: phaseBudget, extendTo: max(0, ceiling),
                                  idleRTTms: result.idleLatencyMs,
                                  makeTransport: makeTransport, control: control,
@@ -450,15 +456,18 @@ enum SpeedTest {
 
         /// Called by a stream that found the budget spent: grow it once if this link is really fast.
         func tryExtend() -> Bool {
+            let spentAt = now()
             st.lock.lock(); defer { st.lock.unlock() }
             // A gigabit link spends 20 MB in ~0.16s, so decide on whatever has arrived. The ramp and the
-            // requests that are still open only make that rate too low, never too high.
-            guard !st.extended, let extendTo, extendTo > budget.limit, let rate = st.meter.fastestHalf()?.rate,
-                  rate * 8 / 1e6 >= config.fastLinkMbps else { return false }
+            // requests that are still open only make that rate too low, never too high. An upload over
+            // Wi-Fi can reach the limit with half of its real rate, so a short time is enough too.
+            guard !st.extended, let extendTo, extendTo > budget.limit, let first = st.meter.firstByteAt else { return false }
+            let mbps = (st.meter.fastestHalf()?.rate ?? 0) * 8 / 1e6, lasted = spentAt - first
+            guard mbps >= config.fastLinkMbps || lasted < config.shortPhase else { return false }
             st.extended = true
             budget.extend(to: extendTo)
-            DiagLog.shared.info("speedtest", String(format: "%@ at %.0f Mbps: budget extended to %d MB",
-                                                    direction.rawValue, rate * 8 / 1e6, extendTo / 1_000_000))
+            DiagLog.shared.info("speedtest", String(format: "%@ at %.0f Mbps after %.2fs: budget extended to %d MB",
+                                                    direction.rawValue, mbps, lasted, extendTo / 1_000_000))
             return true
         }
 

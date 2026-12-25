@@ -16,6 +16,8 @@ struct Overview: Equatable {
     var speedTest: MenuReadout?
     var speedCommand = "Run speed test"
     var canRunSpeedTest = false
+    /// The menu bar is full, so macOS hides the item of Beacon.
+    var iconHasNoRoom = false
 
     /// From the way to the internet back to this Mac, as in the menu.
     var tiles: [MenuReadout] { [internet, router, wifi, traffic].compactMap { $0 } }
@@ -48,6 +50,11 @@ struct OverviewPane: View {
             }
             if let test = overview.speedTest {
                 Text(test.heading.isEmpty ? test.detail : "\(test.heading): \(test.detail)").font(.callout.weight(.medium))
+            }
+            if overview.iconHasNoRoom {
+                Text("The menu bar has no room for the icon of Beacon now. The button Menu opens the same menu.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(16)

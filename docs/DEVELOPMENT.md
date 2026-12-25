@@ -58,18 +58,18 @@ The binary in the app has four modes without a menu. They print their result and
 Beacon.app/Contents/MacOS/Beacon --sample
 ```
 
-If you give several, the first one counts in the order `--sample`, `--local-probe`, `--local-sample`, `--speedtest`. Unknown options are ignored. Without a known option the menu bar app starts.
+If you give several, the first one counts in the order `--sample`, `--local-probe`, `--local-sample`, `--speedtest`. Unknown options are ignored. Without a known option the app starts. `--no-window` keeps its window closed.
 
 ## Project layout
 
 ```text
 Sources/Beacon/
-  App/          App lifecycle, menu and command line
+  App/          App lifecycle, menu, window, Dock and command line
   Monitoring/   Probes, router protocols, health, Wi-Fi, fault finder, alert rules,
                 traffic by app and speed tests
   Shared/       Types that several parts agree on
   Support/      Configuration, timer, power source, history store, logs, helpers and watchdog
-  UI/           Menu bar item, menu rows, history window and notifications
+  UI/           Menu bar item, menu rows, content of the window and notifications
 Resources/      App metadata, entitlement and icon
 Tests/          Swift Testing suites
 docs/           Documentation
@@ -128,7 +128,7 @@ The tests need local sockets and processes, so run them outside a strict sandbox
 - The router protocol tests use sockets on the same Mac for DNS, TCP and DHCP replies.
 - `SystemConnectionTests` make real connections to small servers on the same Mac. They cover silence, a closed connection, an endless page, an unknown name and a certificate that nobody trusts.
 - The process tests start small helpers and look for leaks with `heap(1)`. If you use `leaks Beacon` yourself: on a GitHub Mac with macOS 26 it found 19 KB that App Intents, a part of macOS, leaves behind at the start. The number did not grow.
-- `HistoryWindowTests` open the real history window for a moment.
+- `HistoryWindowTests` open the real window of Beacon for a moment.
 
 `ProbeRhythmTests` run the real scheduler, router session, health trackers and timer rules on a simulated clock and network. `ConnectionWatchTests` and `AlertPolicyTests` play written timelines and compare the full list of outages and alerts. When you change a rule for notifications, add the timeline that shows why. `AppSamplingTests` run the whole life of `nettop` against a small script.
 
@@ -176,7 +176,7 @@ If something differs from the text, write down the number of the check, the time
 
 ### The first hour
 
-1. **The tests pass.** Get the code and run them. That takes a few minutes, and a history window may appear for a moment.
+1. **The tests pass.** Get the code and run them. That takes a few minutes, and a window of Beacon may appear for a moment.
 
    ```bash
    git clone https://github.com/yunguid/beacon.git
@@ -192,13 +192,13 @@ If something differs from the text, write down the number of the check, the time
    tail -F ~/Library/Logs/Beacon/Beacon.log
    ```
 
-   Run `make run` in the first window. macOS asks for Location, and after your answer for Notifications. From macOS 15 it also asks for access to the local network, before or after one of these. Allow all three. The question about Notifications comes as a notification. Until you answer it, the log can say `notification permission: blocked`. Within about 15 seconds the menu bar shows something like `9ms │ 100%`. The log says `location access: granted` and `notification permission: allowed`.
+   Run `make run` in the first window. The window of Beacon opens, and its icon is in the Dock. macOS asks for Location, and after your answer for Notifications. From macOS 15 it also asks for access to the local network, before or after one of these. Allow all three. The question about Notifications comes as a notification. Until you answer it, the log can say `notification permission: blocked`. Within about 15 seconds the window shows **No problem found.** and two scores. The log says `location access: granted` and `notification permission: allowed`.
 
-4. **The menu is right.** Click the menu bar item. On a good connection the first row says **No problem found.** and both scores are near 100%. The Wi-Fi row has a rating and two lines of values. If **Local router** is unavailable, look in **System Settings → Privacy & Security → Local Network** whether Beacon is allowed. Then start a large download in a browser and leave the menu open. After about four seconds **Top apps** names the browser.
+4. **The menu is right.** Click the icon in the menu bar. If macOS hides it, the window says so, and its button **Menu** opens the same menu. On a good connection the first row says **No problem found.** and both scores are near 100%. The Wi-Fi row has a rating and two lines of values. If **Local router** is unavailable, look in **System Settings → Privacy & Security → Local Network** whether Beacon is allowed. Then start a large download in a browser and leave the menu open. After about four seconds **Top apps** names the browser.
 
 5. **An outage is found.** Unplug the cable that brings the internet into your router, so that Wi-Fi stays connected. Note the time. Within about 30 seconds the score is 0%, and the first row says that the internet connection is down. **Local router** stays good. Within about a minute one **No internet connection** comes. If the first row asks for a login instead, your router shows a page of its own while it is offline. Write that down.
 
-6. **The history has the same outage.** Click the notification. The history window opens in front and shows the outage from the moment when you unplugged the cable, not from the notification on. Its row says **Still going**. Plug the cable in. About 20 seconds after the internet works, one **Back online** comes, and the outage gets its end.
+6. **The history has the same outage.** Click the notification. The window comes to the front and shows the outage from the moment when you unplugged the cable, not from the notification on. Its row says **Still going**. Plug the cable in. About 20 seconds after the internet works, one **Back online** comes, and the outage gets its end.
 
 7. **A silent DNS server is named.** The first command shows your present DNS servers, so write them down if there are any. The second one names a server that never answers. The third one makes macOS forget the names that it knows, and asks for your password.
 
@@ -234,7 +234,7 @@ If something differs from the text, write down the number of the check, the time
     while sleep 0.2; do echo nettop: $(pgrep -x nettop) curl: $(pgrep -x curl); done
     ```
 
-13. **The history window gives the keyboard back.** Click into a text in another app, then choose **History…** in the menu of Beacon. The window opens in front. Press Command-W. The window closes, and what you type goes into the other app again.
+13. **The window comes back and gives the keyboard back.** Close the window and run `open Beacon.app`. The window opens in front of the Terminal. Press Command-W. The window closes, and what you type goes into the Terminal again. The same works in any other app, with a click on the icon in the Dock and with **History…** in the menu.
 
 14. **The speed test is plausible.** Click **Run speed test**. The menu stays open, and the result comes after 5 to 30 seconds. It is close to what `speed.cloudflare.com` shows in a browser.
 
@@ -296,9 +296,11 @@ These checks matter only when that part has changed. Some change settings of mac
 | Login page | [Imitate one](#imitate-a-login-page) | The log says `portal portal` within half a minute. The score stays, because websites still load. |
 | Reading Wi-Fi | `sudo killall airportd`. Wi-Fi can drop for a moment. | The log has a `[wifi]` line about the service, and the Wi-Fi row goes on. |
 | Pings | Switch Wi-Fi off and on, and let the Mac sleep. | The latency comes back, and the log does not repeat warnings with `[icmp]`. |
-| History window | Try light and dark mode and a small and a large window, and move the pointer over the charts. | No text is cut off. The upright line stands at the same time in all three charts. |
+| Window | Try light and dark mode and a small and a large window, and move the pointer over the charts. | No text is cut off. The upright line stands at the same time in all three charts. |
 | Permission for notifications | Block Beacon under **System Settings → Notifications** and open the menu. | Above **History…** is the row **Notifications are blocked in System Settings…**, and a click opens that page. |
-| Click on a notification | Quit Beacon, then click an old notification of it. | Beacon starts and opens the history window. |
+| Click on a notification | Quit Beacon, then click an old notification of it. | Beacon starts and opens its window. |
+| Icon in the menu bar | Try each choice under **Options → Menu bar**. Then open so many apps with an icon there that macOS hides the one of Beacon. | The icon and the numbers change at once. The window then says that the menu bar has no room, and **Menu** opens the menu at the pointer. |
+| Dock and login | Turn off **Show Beacon in the Dock** and close the window. Then add Beacon to the login items of macOS and log in again. | The icon in the Dock goes with the window and comes back with it. After the login no window opens. |
 
 #### Imitate a login page
 

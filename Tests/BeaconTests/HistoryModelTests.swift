@@ -835,7 +835,12 @@ private extension HistoryFeed.Content {
             : StubHistory()
         history.fails = kind == .failure
         let controller = HistoryWindowController(history: history)
+        var overview = Overview()
+        overview.diagnosis = .diagnosis(Diagnosis(location: .internet, summary: "The internet connection is down.", evidence: ["No website loads"]))
+        overview.speedTest = .detail(.result, "Testing download… 100 Mbps")
+        controller.currentOverview = { overview }
         controller.show()
+        #expect(controller.overview == overview)
         let window = try #require(controller.window)
         let feed = try #require(controller.feed)
         #expect(window.isVisible)
@@ -879,14 +884,12 @@ private extension HistoryFeed.Content {
         }
         let history = open([.titled, .closable]), about = open([.titled, .closable])
         let menuBarItem = open(.borderless), menu = open(.borderless)
-        func mustHide(after closed: NSWindow, isActive: Bool = true) -> Bool {
+        func mustHide(after closed: NSWindow) -> Bool {
             closed.close()
-            return HistoryWindowController.isLeftWithoutAWindow(after: closed, isActive: isActive, windows: [history, about, menuBarItem, menu])
+            return HistoryWindowController.isLeftWithoutAWindow(after: closed, windows: [history, about, menuBarItem, menu])
         }
         #expect(!mustHide(after: history))
         #expect(mustHide(after: about))
-        // Another app is active, for example after a click on the close button of a window behind it.
-        #expect(!mustHide(after: about, isActive: false))
         // The command that closed the menu can be about to open a window.
         #expect(!mustHide(after: menu))
         menuBarItem.close()

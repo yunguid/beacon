@@ -178,7 +178,8 @@ struct SpeedTestConfig {
     var budgetBytes: Int
     /// Hard total payload ceiling after any fast-link budget extensions.
     var maxBudgetBytes: Int
-    /// Measured Mbps required to extend an exhausted phase budget toward its ceiling.
+    /// Measured Mbps required to extend an exhausted phase budget toward its ceiling. A budget that lasted
+    /// less than `shortPhase` is extended as well.
     var fastLinkMbps = 150.0
     /// Maximum fraction of the total payload budget allocated to download.
     var maxDownloadShare = 0.625
@@ -186,6 +187,11 @@ struct SpeedTestConfig {
     var initialStreams = 4
     /// Maximum concurrent transfer connections per direction.
     var maxStreams = 4
+    /// Connections of an upload on a link that is at least this fast downwards. 12 MB last under half a second
+    /// there, and eight requests at once fill the link sooner than four. On a slow uplink they would only make
+    /// the first answer late.
+    var fastUploadStreams = 8
+    var fastUploadAboveMbps = 50.0
     /// Measured Mbps above which a phase adds connections up to maxStreams.
     var parallelAboveMbps = 5.0
     /// Baseline ramp-up time excluded from throughput; raised to four idle RTTs if needed.

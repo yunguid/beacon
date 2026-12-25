@@ -114,7 +114,7 @@ final class Watchdog: @unchecked Sendable {
             return
         }
         DiagLog.shared.error("watchdog", "relaunching: \(reason)")
-        let opened = runProcess("/usr/bin/open", ["-n", bundle.path], timeout: limits.relaunchTimeout).succeeded
+        let opened = runProcess("/usr/bin/open", ["-n", bundle.path, "--args", LaunchOption.noWindow], timeout: limits.relaunchTimeout).succeeded
         DiagLog.shared.flush()
         guard opened else {
             DiagLog.shared.error("watchdog", "relaunch failed; continuing")

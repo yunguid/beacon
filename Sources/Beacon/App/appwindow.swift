@@ -20,7 +20,7 @@ extension AppDelegate {
         historyWindow = window
         NSApp.mainMenu = makeMainMenu()
         updateDock(windowIsOpen: false)
-        leaveWithTheLastWindow()
+        NotificationCenter.default.addObserver(self, selector: #selector(aWindowCloses), name: NSWindow.willCloseNotification, object: nil)
     }
 
     /// Without the attribute only the methods of the delegate protocols belong to the main actor.
@@ -29,16 +29,23 @@ extension AppDelegate {
         historyWindow?.show()
     }
 
+    /// nil while macOS may still be placing the item.
+    func menuBarPlace(at now: TimeInterval = BandwidthClock.now()) -> MenuBarPlace? {
+        now - launchedAt < MenuBarPlace.settlesAfter ? nil : statusRenderer?.place
+    }
+
     /// Someone opened Beacon while it was running already, or clicked its icon in the Dock.
     @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         showHistory(nil)
         return false
     }
 
-    /// macOS marks the event that opens a login item.
-    static func isOpenedAtLogin(_ event: NSAppleEventDescriptor?) -> Bool {
-        event?.eventID == AEEventID(kAEOpenApplication)
+    /// Whoever opens an app wants to see it. A login item and the watchdog open it by themselves.
+    static func opensWindow(event: NSAppleEventDescriptor?, arguments: [String]) -> Bool {
+        // macOS marks the event that opens a login item.
+        let atLogin = event?.eventID == AEEventID(kAEOpenApplication)
             && event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+        return !atLogin && !arguments.contains(LaunchOption.noWindow)
     }
 
     @MainActor @objc func toggleDock(_ sender: NSMenuItem) {
@@ -54,16 +61,14 @@ extension AppDelegate {
     }
 
     /// For the window and for the About panel, which belongs to AppKit.
-    @MainActor private func leaveWithTheLastWindow() {
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
-            let closed = note.object as? NSWindow
-            // The window counts as visible until the close is done.
-            DispatchQueue.main.async {
-                let app = NSApplication.shared
-                guard HistoryWindowController.isLeftWithoutAWindow(after: closed, windows: app.windows) else { return }
-                if app.isActive { app.hide(nil) }
-                self?.updateDock(windowIsOpen: false)
-            }
+    @MainActor @objc private func aWindowCloses(_ notification: Notification) {
+        let closed = notification.object as? NSWindow
+        // The window counts as visible until the close is done.
+        DispatchQueue.main.async {
+            let app = NSApplication.shared
+            guard HistoryWindowController.isLeftWithoutAWindow(after: closed, windows: app.windows) else { return }
+            if app.isActive { app.hide(nil) }
+            self.updateDock(windowIsOpen: false)
         }
     }
 

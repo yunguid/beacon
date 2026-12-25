@@ -197,7 +197,7 @@ A failure of IPv4 is critical. A failure of IPv6 alone is normal. It neither low
 
 - Beacon confirms the failure after two rounds in a row in which both IPv4 sites fail. If IPv6 works, the score is then divided by **3** and rounded, with a minimum of 1%. Before the first score, verified IPv6 access starts at 33%. Without working IPv6 the score is **0%**.
 - The change takes effect without calibration or smoothing. A working HTTPS fallback cannot hide it.
-- The `⚠` in the menu bar stays while the failure is confirmed.
+- The warning in the menu bar stays while the failure is confirmed.
 - One successful IPv4 site clears the failure at once. A round in which an IPv4 check could not run neither confirms nor clears it. The evidence expires after 30 seconds, and a change of network clears it.
 - Only a successful IPv4 site allows the slower rhythm of healthy website checks.
 
@@ -261,7 +261,7 @@ On battery the score follows two more rules, so that it means the same as on pow
 - The seven extra seconds between two probes do not age a result. A score then rests on about the same number of probes at every pace, and a result counts for up to about 200 seconds. Without this rule, one lost ping would weigh as much on battery as three lost pings on power.
 - Two neighboring pings are further apart, so a latency that drifts slowly would look like jitter. Beacon therefore reduces each change by the square root of 3 seconds divided by the interval. At ten seconds, that is by almost half. If the latency jumps at random with every ping, the score shows only about 60% of that jitter.
 
-The displayed score is an average over 10 seconds and changes at most once every 10 seconds. A spinner stands in for it until three rounds of probes are complete. While there is no latency yet, the menu bar shows `✕` and no score. A confirmed outage shows at once. After it, the 0% does not enter the average.
+The displayed score is an average over 10 seconds and changes at most once every 10 seconds. Until three rounds of probes are complete there is no score. The icon in the menu bar is pale then, and a spinner stands in for the number. While there is no latency yet, the numbers in the menu bar are `✕` and no score. A confirmed outage shows at once. After it, the 0% does not enter the average.
 
 After a wake or a change of network, failures are ignored until something answers, for at most 30 seconds. The moments that Wi-Fi needs to reconnect can then not lower the score for the next minute.
 
@@ -290,7 +290,7 @@ Each of these probes has a deadline of one second and cannot leave the local net
 
 ## Recent trouble and reconnects
 
-A `⚠` beside the score appears at once for one of these:
+The menu bar warns at once for one of these, with a triangle as its icon or with a `⚠` beside the score:
 
 - a missed reply from a target that answered before
 - a penalty above 5% for latency, or for additional jitter
@@ -301,6 +301,8 @@ Router probes and HTTPS readings follow the same rules as pings. Latency warning
 A warning ends ten seconds after the last event. While probes are ten seconds apart, it ends after 17 seconds, so that it does not go out before the next reply can renew it. A warning about websites always ends after ten seconds.
 
 A target gives no loss warning if it has not answered since the last change of network, wake or switch between IPv4 and IPv6. Unmeasured probes never give one.
+
+The icon is also a triangle while the menu names [the place of a problem](#where-a-problem-is). Without a network, or while no website loads, it is a crossed-out network instead.
 
 **N reconnects in past 5 mins** appears after at least three complete reconnects within five minutes. It counts changes of the network path from connected to disconnected and back. The start of the app, a wake, repeated messages and changes of details do not count. Old reconnects leave the count even if nothing new happens.
 
@@ -448,7 +450,7 @@ A full ten-second measurement also gives the stats file a [snapshot of the open 
 
 The speed test measures download and upload against Cloudflare (`speed.cloudflare.com`). It should be accurate from a satellite link to gigabit fiber and use as little data as it can.
 
-- Four connections run at once, because a single one often cannot fill a fast or lossy link.
+- Four connections run at once, because a single one often cannot fill a fast or lossy link. An upload uses eight if the download reached 50 Mbps. Its 12 MB are gone in half a second on a line of 200 Mbps, and four requests at a time do not fill the line that soon. On a slow line, eight first requests would take too long.
 - Requests start at 64 KB and grow or shrink between 16 KB and 8 MB. Each should take about 0.75 seconds for download and 0.4 seconds for upload, or longer on a link with high latency.
 - Downloads skip the sizes between 1 and 2 MB. Cloudflare serves about 30 downloads of 1.1 to 2 MB to one address, and then refuses more of this size for an hour. One speed test could use up to 8 of them.
 - Throughput is the number of bytes that all connections moved per second, without the ramp-up. The ramp-up is one second, or four idle round trips if that is longer, and at most three seconds. At least the last half of the bytes always counts. When the data is used up, the tail in which connections finish one by one does not count.
@@ -460,7 +462,7 @@ The speed test measures download and upload against Cloudflare (`speed.cloudflar
 | Data use | Budget |
 | --- | --- |
 | Normal | 32 MB: up to 20 MB download, the rest (at least 12 MB) upload |
-| Very fast links (at least 150 Mbps when a direction reaches its limit) | Grows once for each direction, to 40 MB download and 64 MB in total |
+| Fast links (at least 150 Mbps when a direction reaches its limit, or less than a second until then) | Grows once for each direction, to 40 MB download and 64 MB in total |
 | Low Data Mode or a metered network such as an iPhone hotspot | 8 MB, never grows |
 
 Every request reserves its full size before it starts, and nothing is given back. The payload can therefore never exceed the budget. HTTP and TLS add about 1 to 3%.
@@ -500,7 +502,7 @@ Short outages count too, whether or not there was a notification. These are not 
 - a move to another network, if the link is back within ten seconds. After a longer pause the history shows an outage and a change of network.
 - a failure that was there from the start or the last wake on, before any website has loaded. The Mac may only need a moment to get online. If the failure lasts until its [notification](#outage-and-recovery) is due, it counts after all, from its beginning.
 
-### The history window
+### The history in the window
 
 | Range | Points at most | One point covers | New picture every |
 | --- | --- | --- | --- |
@@ -607,7 +609,7 @@ Beacon should run for weeks without a restart:
 - The history is written in one small append a minute. If the disk refuses it, Beacon keeps up to one day in memory and tries again every minute. A crash loses at most the last minute of history points. After a power cut, macOS can also lose what it had not yet put on the disk.
 - macOS can slow down an app whose menu bar item is hidden, for example behind an app in full screen. Beacon keeps itself out of this [App Nap](ARCHITECTURE.md#app-nap). The Mac can still sleep.
 - A heartbeat in the [diagnostic log](LOGS.md#diagnostic-log) records open files, threads, memory and processor time every 5 minutes. Slow problems then show up as trends.
-- As a last resort, a watchdog checks the limits below about once a minute. From 30 minutes after launch it can restart the app. The log says why. This works only for the built `Beacon.app`.
+- As a last resort, a watchdog checks the limits below about once a minute. From 30 minutes after launch it can restart the app. The log says why, and the window stays closed. This works only for the built `Beacon.app`.
 
 | The watchdog restarts Beacon when | Limit |
 | --- | --- |

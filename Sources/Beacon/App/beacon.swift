@@ -188,8 +188,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         watchdog.start()
         updateTitle()
         heartbeat()
-        // Whoever opens an app wants to see it. A login item opens by itself.
-        if !Self.isOpenedAtLogin(NSAppleEventManager.shared().currentAppleEvent) { showHistory(nil) }
+        if Self.opensWindow(event: NSAppleEventManager.shared().currentAppleEvent, arguments: CommandLine.arguments) { showHistory(nil) }
     }
 
     /// Starts everything that repeats or reports by itself.
@@ -285,7 +284,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             + " threads=\(ResourceUsage.threadCount().map(String.init) ?? "?") footprint=\(mb)MB"
             + " last_probe=\(sinceCycle) ago\(cpuText) \(Diagnostics.shared.summary)"
             + " network=\(identity.network ?? "-") type=\(identity.type) level=\(clock.level.rawValue)"
-            + " menu_bar=[\(statusRenderer?.place ?? "none")]")
+            + " menu_bar=[\(menuBarPlace(at: now)?.text ?? "not known yet")]")
         // The probe loop has no unbounded waits, so a long silence while awake means a bug.
         let quiet = now - max(lastCycleAt ?? launchedAt, lastWakeAt)
         if quiet > Configuration.logging.probeQuietWarning {

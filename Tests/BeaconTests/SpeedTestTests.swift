@@ -420,9 +420,32 @@ private func fivePhases(_ direction: SpeedDirection, mbps: Double, rtt: TimeInte
 
         let modest = SimLink(mbps: 60)
         var slow = c; slow.maxPhase = 6; slow.minSteady = 5  // force it to run out of budget
+        slow.shortPhase = 0.02 // the budget lasts longer than this
         let m = SpeedTest.run(config: slow, makeTransport: { SimTransport(modest) })
         #expect(m.bytesReserved <= c.budgetBytes)
         #expect(m.budgetBytes == c.budgetBytes)
+    }
+
+    /// An upload over Wi-Fi can still show half of its real rate when a budget of a few tenths of a second ends.
+    @Test(arguments: [(shortPhase: 5.0, extended: true), (0.02, false)])
+    func aBudgetThatLastsAMomentMayGrow(_ shortPhase: Double, _ extended: Bool) {
+        var c = fastConfig(budget: 1_000_000)
+        c.fastLinkMbps = 1000; c.shortPhase = shortPhase; c.maxPhase = 1; c.minSteady = 5
+        let link = SimLink(mbps: 40), budget = ByteBudget(limit: 1_000_000)
+        let phase = SpeedTest.runPhase(.upload, config: c, budget: budget, extendTo: 2_000_000, idleRTTms: 10,
+                                       makeTransport: { SimTransport(link) }, control: SpeedTestControl(),
+                                       isCurrentNetwork: { true }, progress: { _ in })
+        #expect(budget.limit == (extended ? 2_000_000 : 1_000_000))
+        #expect(phase.bytes > 0 && phase.bytes <= budget.limit)
+    }
+
+    /// On a slow uplink eight first requests would take too long to be confirmed.
+    @Test(arguments: [(mbps: 100.0, uploadStreams: 8), (10, 4)])
+    func onlyAFastLinkGetsMoreConnectionsForItsUpload(_ mbps: Double, _ uploadStreams: Int) {
+        let link = SimLink(mbps: mbps)
+        let r = SpeedTest.run(config: fastConfig(budget: 2_000_000), makeTransport: { SimTransport(link) })
+        #expect(r.download?.streams == 4)
+        #expect(r.upload?.streams == uploadStreams)
     }
 
     @Test func cancelStopsPromptly() {
