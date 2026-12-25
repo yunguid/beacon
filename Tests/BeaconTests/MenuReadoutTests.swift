@@ -15,6 +15,23 @@ import Testing
         #expect(released == nil)
     }
 
+    /// Beside a camera notch every point counts. A symbol that macOS does not know would leave nothing at all.
+    @Test(arguments: StatusIcon.allCases) func iconIsNarrowAndLeavesWithTheNumbers(_ icon: StatusIcon) throws {
+        _ = NSApplication.shared
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let renderer = StatusBarRenderer(statusItem: item), button = try #require(item.button)
+        renderer.render(icon: icon, help: "Beacon: latency 20ms")
+        #expect(button.image != nil)
+        #expect(item.length <= 24)
+        #expect(button.toolTip == "Beacon: latency 20ms")
+        #expect(button.appearsDisabled == (icon == .measuring))
+        renderer.render(lat: "20ms", health: "100%", down: "0B", up: "0B", showThroughput: false, calibrating: false)
+        #expect(item.length > 40)
+        #expect(!button.appearsDisabled)
+        #expect(button.toolTip == nil)
+    }
+
     @Test func updatesVisibleTextAndAccessibilityWhileKeepingDiagnosticTooltip() throws {
         let item = MenuReadoutItem(readout: .health(.health))
         let view = try #require(item.view)
