@@ -160,18 +160,19 @@ import Testing
         #expect(app.statusIcon(hasWarning: false) == .offline)
     }
 
-    /// Whoever opens Beacon gets its window. At every login it would be in the way.
-    @Test func aLoginItemOpensNoWindow() {
+    /// Whoever opens Beacon gets its window. After every login and after a restart by the watchdog it would be in the way.
+    @Test func aLoginItemAndTheWatchdogOpenNoWindow() {
         func opening(_ reason: OSType?) -> NSAppleEventDescriptor {
             let event = NSAppleEventDescriptor(eventClass: 0x61657674, eventID: AEEventID(kAEOpenApplication), // 'aevt'
                                                targetDescriptor: nil, returnID: -1, transactionID: 0)
             if let reason { event.setParam(NSAppleEventDescriptor(enumCode: reason), forKeyword: AEKeyword(keyAEPropData)) }
             return event
         }
-        #expect(AppDelegate.isOpenedAtLogin(opening(OSType(keyAELaunchedAsLogInItem))))
-        #expect(!AppDelegate.isOpenedAtLogin(opening(nil)))
-        #expect(!AppDelegate.isOpenedAtLogin(opening(1)))
-        #expect(!AppDelegate.isOpenedAtLogin(nil))
+        #expect(AppDelegate.opensWindow(event: opening(nil), arguments: ["Beacon"]))
+        #expect(AppDelegate.opensWindow(event: opening(1), arguments: ["Beacon"]))
+        #expect(AppDelegate.opensWindow(event: nil, arguments: ["Beacon"]))
+        #expect(!AppDelegate.opensWindow(event: opening(OSType(keyAELaunchedAsLogInItem)), arguments: ["Beacon"]))
+        #expect(!AppDelegate.opensWindow(event: opening(nil), arguments: ["Beacon", LaunchOption.noWindow]))
     }
 
     /// The checks go on and fail, but the fault is neither IPv4 nor the internet.

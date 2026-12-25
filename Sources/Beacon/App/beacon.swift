@@ -188,8 +188,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         watchdog.start()
         updateTitle()
         heartbeat()
-        // Whoever opens an app wants to see it. A login item opens by itself.
-        if !Self.isOpenedAtLogin(NSAppleEventManager.shared().currentAppleEvent) { showHistory(nil) }
+        if Self.opensWindow(event: NSAppleEventManager.shared().currentAppleEvent, arguments: CommandLine.arguments) { showHistory(nil) }
     }
 
     /// Starts everything that repeats or reports by itself.

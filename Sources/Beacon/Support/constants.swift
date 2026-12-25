@@ -40,6 +40,12 @@ enum PortName {
     static let vpn = "VPN"
 }
 
+/// Options of the app itself. The ones of the command line are in CLI.swift.
+enum LaunchOption {
+    /// The watchdog starts a new copy with this. It can happen at any time, so no window may pop up.
+    static let noWindow = "--no-window"
+}
+
 enum HTTPMethod {
     static let get = "GET"
     static let post = "POST"
