@@ -9,6 +9,24 @@ permissions:
   contents: read
 
 jobs:
+  slab:
+    if: contains(github.event.head_commit.message, '[slab]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, xcode-27, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          git worktree add ../old e2678e0
+          make -C ../old app ARCHS=arm64 & make app ARCHS=arm64 & swiftc -O try/ui.swift -o /tmp/ui; wait
+      - run: bash try/slab.sh
+        timeout-minutes: 14
   pair:
     if: contains(github.event.head_commit.message, '[pair]')
     strategy:
