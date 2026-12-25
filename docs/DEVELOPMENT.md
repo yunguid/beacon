@@ -9,6 +9,8 @@
 
 You need macOS 14 or later, Python 3 for the build scripts, and the Xcode Command Line Tools (`xcode-select --install`). The full Xcode app is not needed. The tests use Swift Testing, which comes with Swift 6 or later.
 
+In the SDK of macOS 27, some parts of SwiftUI are macros that only Xcode can expand, for example `@State`. Do not use them. GitHub builds the app with the Command Line Tools alone, so such a macro fails there.
+
 ```bash
 git clone https://github.com/yunguid/beacon.git
 cd beacon
@@ -114,13 +116,9 @@ A reset of a tracker keeps its configuration. If you change the calibration of t
 
 ## Testing
 
-`make test` runs every suite. On the Macs of GitHub it takes about four minutes, with the build. They have only three cores and run one test at a time:
+`make test` runs every suite, one test at a time. On the Macs of GitHub it takes about four minutes, with the build.
 
-```bash
-make test SWIFT_TEST_FLAGS=--no-parallel
-```
-
-Use the same flag on a Mac with few cores, or when the tests seem to hang. Some tests block a thread, and Swift runs tests on one thread for each core. While all of them are blocked, macOS starts no other work, and the tests wait for each other for ever.
+Do not run the whole suite in parallel. Some tests block a thread, and others measure real time. Swift runs tests on one thread for each core, so in parallel the tests hold each other up. On a Mac with few cores they can wait for each other for ever.
 
 `make test SWIFT_TEST_FLAGS="--filter FaultFinderTests"` runs a part of the tests. Never set `TEST_FLAGS`. The Makefile keeps the paths of Swift Testing in it.
 
@@ -134,7 +132,7 @@ The tests need local sockets and processes, so run them outside a strict sandbox
 
 `ProbeRhythmTests` run the real scheduler, router session, health trackers and timer rules on a simulated clock and network. `ConnectionWatchTests` and `AlertPolicyTests` play written timelines and compare the full list of outages and alerts. When you change a rule for notifications, add the timeline that shows why. `AppSamplingTests` run the whole life of `nettop` against a small script.
 
-Newer Command Line Tools keep a plugin of Swift Testing where the compiler does not look for it. `make test` passes that folder itself. If the compiler still misses `TestingMacros`, try `make test SWIFT_TEST_FLAGS="--build-system native"`.
+Newer Command Line Tools keep a plugin of Swift Testing where the compiler does not look for it. `make test` passes that folder itself. If the compiler still misses `TestingMacros`, try `make test SWIFT_TEST_FLAGS="--no-parallel --build-system native"`.
 
 ### Changing the fault finder
 
@@ -178,7 +176,7 @@ If something differs from the text, write down the number of the check, the time
 
 ### The first hour
 
-1. **The tests pass.** Get the code and run them. That takes a few minutes, and a history window may appear for a moment. If nothing happens for some minutes, stop with Control-C and use the flag from [Testing](#testing).
+1. **The tests pass.** Get the code and run them. That takes a few minutes, and a history window may appear for a moment.
 
    ```bash
    git clone https://github.com/yunguid/beacon.git
@@ -194,7 +192,7 @@ If something differs from the text, write down the number of the check, the time
    tail -F ~/Library/Logs/Beacon/Beacon.log
    ```
 
-   Run `make run` in the first window. macOS asks for Location, and after your answer for Notifications. From macOS 15 it also asks for access to the local network, before or after one of these. Allow all three. Within about 15 seconds the menu bar shows something like `9ms │ 100%`. The log says `location access: granted` and `notification permission: allowed`.
+   Run `make run` in the first window. macOS asks for Location, and after your answer for Notifications. From macOS 15 it also asks for access to the local network, before or after one of these. Allow all three. The question about Notifications comes as a notification. Until you answer it, the log can say `notification permission: blocked`. Within about 15 seconds the menu bar shows something like `9ms │ 100%`. The log says `location access: granted` and `notification permission: allowed`.
 
 4. **The menu is right.** Click the menu bar item. On a good connection the first row says **No problem found.** and both scores are near 100%. The Wi-Fi row has a rating and two lines of values. If **Local router** is unavailable, look in **System Settings → Privacy & Security → Local Network** whether Beacon is allowed. Then start a large download in a browser and leave the menu open. After about four seconds **Top apps** names the browser.
 
@@ -299,7 +297,7 @@ These checks matter only when that part has changed. Some change settings of mac
 | Reading Wi-Fi | `sudo killall airportd`. Wi-Fi can drop for a moment. | The log has a `[wifi]` line about the service, and the Wi-Fi row goes on. |
 | Pings | Switch Wi-Fi off and on, and let the Mac sleep. | The latency comes back, and the log does not repeat warnings with `[icmp]`. |
 | History window | Try light and dark mode and a small and a large window, and move the pointer over the charts. | No text is cut off. The upright line stands at the same time in all three charts. |
-| Permission for notifications | Block Beacon under **System Settings → Notifications** and open the menu. | **Options** has the row **Notifications are blocked in System Settings…**, and a click opens that page. |
+| Permission for notifications | Block Beacon under **System Settings → Notifications** and open the menu. | Above **History…** is the row **Notifications are blocked in System Settings…**, and a click opens that page. |
 | Click on a notification | Quit Beacon, then click an old notification of it. | Beacon starts and opens the history window. |
 
 #### Imitate a login page

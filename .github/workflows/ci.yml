@@ -27,16 +27,21 @@ jobs:
         with:
           persist-credentials: false
       - run: swift --version
-      # One test at a time. Many tests block a thread or measure real time, and these Macs have
-      # three cores, so a few such tests would hold up all others. The log names each test when it
-      # starts, so the last name belongs to a test that hangs.
-      - run: make test SWIFT_TEST_FLAGS=--no-parallel
+      # One test at a time, see the Makefile. The log names each test when it starts, so the last
+      # name belongs to a test that hangs.
+      - run: make test
         timeout-minutes: 15
       # Each step runs even if the one before it failed, so one run shows every problem.
       - run: make test-build
         if: ${{ !cancelled() }}
+      # The tests above use Xcode. The app must also build with the Command Line Tools alone, which
+      # lack the plugins for some macros of SwiftUI.
       - run: make app ARCHS=$(uname -m)
         if: ${{ !cancelled() }}
+        env:
+          DEVELOPER_DIR: /Library/Developer/CommandLineTools
       - run: make launch-check ARCHS=$(uname -m)
         if: ${{ !cancelled() }}
         timeout-minutes: 5
+        env:
+          DEVELOPER_DIR: /Library/Developer/CommandLineTools

@@ -16,7 +16,7 @@ Two goals decide most questions: low cost in the background, and correct behavio
 | `make check` | One real round of probes on the command line. Uses the internet. |
 | `make dist` | Release zip |
 
-`make test` after a change under `Sources/` or `Tests/` is the cheapest way to catch a regression. On a Mac with few cores, run `make test SWIFT_TEST_FLAGS=--no-parallel`, or the tests can wait for each other for ever. Never set `TEST_FLAGS`, because the Makefile keeps the paths of Swift Testing in it. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#testing) for the rest.
+`make test` after a change under `Sources/` or `Tests/` is the cheapest way to catch a regression. Never set `TEST_FLAGS`, because the Makefile keeps the paths of Swift Testing in it. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#testing) for the rest.
 
 ## Where things are
 

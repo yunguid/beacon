@@ -85,6 +85,15 @@ import Testing
         #expect(rowIs("Run speed test", enabled: true))
     }
 
+    /// macOS shows its question once and blocks notifications until someone says yes, so a missed
+    /// question must not stay unnoticed.
+    @Test func blockedNotificationsHaveTheirRowInTheMenuItself() throws {
+        let app = AppDelegate(), menu = app.makeMenu()
+        let row = try #require(app.alertsBlockedItem)
+        #expect(menu.items.contains(row))
+        #expect(row.isHidden) // Nothing is blocked yet.
+    }
+
     /// Otherwise the row would lie over its neighbors, with an empty space at the end of the menu.
     @Test func theSpeedTestRowHasItsHeightBeforeItAppears() throws {
         let app = AppDelegate()

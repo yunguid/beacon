@@ -1,7 +1,9 @@
 .DEFAULT_GOAL := build
 
 SWIFT_FLAGS ?= -O
-SWIFT_TEST_FLAGS ?=
+# One test at a time. Some tests block a thread and others measure real time, and Swift runs tests
+# on one thread for each core. In parallel they hold each other up, on few cores for ever.
+SWIFT_TEST_FLAGS ?= --no-parallel
 SWIFTC ?= swiftc
 SWIFT_JOBS ?= 4
 MACOS_SDK ?= $(shell xcrun --sdk macosx --show-sdk-path)
