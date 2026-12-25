@@ -9,7 +9,7 @@ Beacon keeps its records in files on your Mac. None of them is sent anywhere.
 | `~/Library/Application Support/Beacon/history-events.jsonl` | [History events](#history-events): outages, roams and changes of network | 4 MB |
 | `~/Library/Logs/Beacon/Beacon.log` | [Diagnostic log](#diagnostic-log): what Beacon saw and did | 10 MB, and two older files |
 
-**Diagnostics → Open stats file** and **Diagnostics → Open diagnostic log** show the first and the last one in Finder. The history window reads the other two.
+**Diagnostics → Open stats file** and **Diagnostics → Open diagnostic log** show the first and the last one in Finder. The window reads the other two.
 
 - The `.jsonl` files have one JSON object in each line, and only your user account can read them. When a write would exceed the limit, the oldest lines are dropped to keep the newest 90%.
 - All files can contain network names and the identifiers of access points. Remove these before you share a file.
@@ -160,7 +160,7 @@ log show --last 1d --predicate 'subsystem == "io.github.yunguid.beacon"'
 ### Heartbeat
 
 ```text
-uptime=8.25h fds=24 threads=9 footprint=31.2MB last_probe=2s ago cpu=61.3s(0.21%) helpers_cpu=18.7s(0.06%) … level=normal
+uptime=8.25h fds=24 threads=9 footprint=31.2MB last_probe=2s ago cpu=61.3s(0.21%) helpers_cpu=18.7s(0.06%) … level=normal menu_bar=[x=1212 width=37 visible]
 ```
 
 | Field | Meaning |
@@ -172,6 +172,7 @@ uptime=8.25h fds=24 threads=9 footprint=31.2MB last_probe=2s ago cpu=61.3s(0.21%
 | `wan_results`, `discarded_cycles` | Ping results, and results that were dropped because they belonged to an earlier network or a speed test |
 | `suppressed_log_lines` | Repeated warnings that were left out |
 | `level` | The [activity level](HOW-IT-WORKS.md#activity-levels): `menuOpen`, `trouble`, `normal` or `onBattery` |
+| `menu_bar` | Place and width of the menu bar item on the screen in points, and whether it can be seen, such as `[x=1212 width=37 visible]`. macOS hides an item that has no room. It also counts as hidden while the menu bar hides itself, as behind an app in full screen. The first heartbeat says `not known yet`, because macOS needs a moment to place the item. |
 
 The numbers are only an example.
 

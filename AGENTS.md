@@ -35,7 +35,8 @@ Two goals decide most questions: low cost in the background, and correct behavio
 | The place of a problem | `Monitoring/faultfinder.swift` |
 | What becomes an outage, a history point or an alert | `Monitoring/connectionwatch.swift`, `alertpolicy.swift` |
 | History files and queries | `Support/historystore.swift`, `historyaccumulator.swift` |
-| The history window | `UI/historymodel.swift` for rules and texts, `historywindow.swift` for drawing |
+| When the window opens, and the Dock | `App/appwindow.swift` |
+| What the window shows | `App/appmenu.swift` and `UI/overview.swift` for the upper part. `UI/historymodel.swift` for the rules and texts of the history, `historywindow.swift` for drawing. |
 | Menu rows, and the menu bar item | `App/appmenu.swift`, `UI/menureadout.swift`, and `UI/statusbar.swift` |
 | The speed test, and its row | `Monitoring/speedtest.swift`, and `App/speedtestmenu.swift` |
 | What happens at launch, sleep, wake and a new network | `App/beacon.swift` |
@@ -65,7 +66,7 @@ Each of these answers a specific failure. They can change, but a change should a
 - Every repeated job takes its interval from `Configuration.activity` and runs from the one `WakeClock`. A second timer would wake the Mac again and undo the saving. Only the watchdog has its own, because it must notice when the main thread hangs.
 - `nettop` runs only while the menu is open, because it reads the counters of every socket on the Mac.
 - Starting a process for each check was one of the two largest costs in the background. Prefer work inside the app to a helper process.
-- Rows of the menu are updated only while it is open.
+- Rows of the menu are updated only while it is open, and the window only while it can be seen.
 
 ### Where decisions live
 
@@ -85,6 +86,7 @@ Facts about the platform that have cost time before:
 - A lost ping is recorded as lost only after its timeout of 8 seconds. Logic that asks whether pings still answer goes wrong if it looks at the newest result. Look at when the ping was sent.
 - Network.framework does not fail when it cannot connect. It waits for the network to change. Treat waiting as the result.
 - The main queue runs while a menu is open, but never inside one of its own blocks. If you open a menu or a modal window from a main-queue block or from the handler of `WakeClock`, all monitoring stops until it closes. `RunLoop.main.perform(inModes:block:)` has no such limit.
+- macOS hides a menu bar item that has no room, beside a camera notch or at the left end of a full row. It tells neither the user nor the app, so Beacon was once invisible on a Mac with many items. Everything that the menu can do must be possible from the window too, and the item should stay narrow.
 - `UNUserNotificationCenter.current()` ends the process if there is no app bundle, as in tests and in the command line modes.
 - Swift Charts on macOS 27 loses lines whose points share an identifier, and conditions inside a `Chart` could crash.
 - The app runs for weeks. `runProcess` gives a helper a deadline, reaps it and closes its pipes. Long loops are wrapped in `autoreleasepool`, because Foundation objects otherwise pile up on queues that never return.

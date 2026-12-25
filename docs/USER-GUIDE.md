@@ -1,10 +1,40 @@
 # Using Beacon
 
-Beacon shows the state of your connection in the menu bar. Click it there to see details and controls. The [README](../README.md) explains how to build the app and which permissions it asks for.
+Beacon measures your connection all the time. You see the result in its window and in its menu, which belongs to an icon in the menu bar. The [README](../README.md) explains how to build the app and which permissions it asks for.
+
+## The window
+
+The window opens when you open Beacon. If Beacon is running already, open it again, click its icon in the Dock or choose **History…** in its menu.
+
+- The upper part shows the connection now, in the words of [the menu](#the-menu). It says where a problem is, and has the health of the internet connection and of the router, the Wi-Fi signal and the traffic.
+- **Run speed test** starts a [speed test](#speed-test).
+- **Menu** opens the whole menu at the pointer.
+- The lower part is [the history](#history).
+
+Close the window with Command-W. Beacon goes on measuring, and the app that you used before gets the keyboard back. To stop Beacon, use **Quit Beacon**. Beacon remembers the size and place of the window.
+
+If you turn off **Options → Show Beacon in the Dock**, the icon is in the Dock only while the window is open. If you add Beacon to the login items of macOS, it starts without its window.
 
 ## The menu bar
 
-The menu bar shows latency and connection health, for example `9ms │ 100%`.
+The icon in the menu bar shows whether the connection works. Click it to open [the menu](#the-menu). Hold the pointer over it to read latency and health.
+
+| Icon | Meaning |
+| --- | --- |
+| Radio waves | The connection works. |
+| Pale radio waves | Beacon is still measuring. This takes about ten seconds on a network and after a wake. |
+| Triangle with an exclamation mark | Something went wrong in the last seconds, such as lost replies, a jump in latency or websites that did not load. It stays while the first row of the menu names [a problem](#where-a-problem-is). |
+| Crossed-out network | There is no network, or no website loads. |
+
+### If the icon is missing
+
+macOS hides icons when the menu bar has no room for them, for example beside a camera notch. [The window](#the-window) then says so. Beacon works without the icon, and the button **Menu** in the window opens the same menu.
+
+To make room, quit another app that has an icon there. macOS hides the icons at the left end first, so you can also hold Command and drag the icon of Beacon to the right.
+
+### Numbers instead of the icon
+
+**Options → Latency and health** shows both as numbers, for example `9ms │ 100%`. **Options → Latency, health and throughput** adds the download and upload rate. Numbers need more than twice the room of the icon.
 
 | Latency | Meaning |
 | --- | --- |
@@ -16,8 +46,8 @@ Some hotel and in-flight networks answer pings themselves. Beacon ignores such a
 
 **Connection health** estimates how well calls and other live work run on this connection. It covers the last minute, and newer measurements count more. A connection with 20ms latency, 50ms jitter and no loss scores 100%. With 5% loss the same connection scores 50%. The score is not a measured call quality.
 
-- A spinner takes the place of the score for about the first ten seconds on a network and after a wake.
-- A `⚠` means that something went wrong in the last seconds, such as lost replies, a jump in latency or websites that did not load. During an outage it stays.
+- A spinner takes the place of the score while Beacon is still measuring.
+- A `⚠` means that something went wrong in the last seconds, like the triangle above. During an outage it stays.
 
 ## The menu
 
@@ -36,9 +66,9 @@ The rows from top to bottom:
 | **Speed test**, then **Last test** | [The result](#speed-test), until five minutes after the end of a test |
 | **Run speed test** | Starts a test |
 | **Notifications are blocked in System Settings…** | Only while macOS blocks the [notifications](#notifications) of Beacon. A click opens the right page. |
-| **History…** | [The last hour, day or week](#history) |
+| **History…** | Opens [the window](#the-window) with the last hour, day or week |
 | **Diagnostics** | **Open stats file** and **Open diagnostic log** show [these files](#your-data) in Finder |
-| **Options** | **Show throughput in menu bar**, the two switches for [notifications](#notifications) and **About Beacon** |
+| **Options** | What [the menu bar](#the-menu-bar) shows, **Show Beacon in the Dock**, the two switches for [notifications](#notifications) and **About Beacon** |
 | **Quit Beacon** | Nothing is measured until you open Beacon again |
 
 ### Where a problem is
@@ -146,7 +176,7 @@ A value that macOS does not supply is left out.
 
 ## Speed test
 
-Click **Run speed test** to start, and **Cancel speed test** to stop. The menu stays open, so that you can watch. Click outside it or press Escape to close it. The test uses Cloudflare. It takes about 5 seconds on a fast connection and about 30 on a slow one.
+Click **Run speed test** to start, and **Cancel speed test** to stop. Both are in the menu and in the window. The menu stays open, so that you can watch. Click outside it or press Escape to close it. The test uses Cloudflare. It takes about 5 seconds on a fast connection and about 30 on a slow one.
 
 A result looks like **Last test: 268↓ / 41↑ Mbps · 9ms, 38ms loaded**. It shows download, upload, latency before the test and latency during it. If the last value is much higher, calls and games lag while the connection is busy.
 
@@ -162,7 +192,7 @@ If the menu says **too many tests, try again later**, Cloudflare refuses more te
 
 ## History
 
-Choose **History…** to see the last hour, day or week.
+The lower part of [the window](#the-window) shows the last hour, day or week.
 
 | Number | Meaning |
 | --- | --- |
@@ -184,8 +214,6 @@ Three charts show signal, latency and packet loss on one time axis:
 
 Below the charts are the 20 newest events. When a VPN starts, the list says **Network changed to VPN**. **End not recorded** means that Beacon was not running when the outage ended. Then only the measured time counts.
 
-Close the window with Command-W. The app that you used before gets the keyboard back. Beacon remembers the size and place of the window.
-
 ## Notifications
 
 Beacon tells you when something about your connection is worth knowing. Notifications make no sound.
@@ -199,7 +227,7 @@ Beacon tells you when something about your connection is worth knowing. Notifica
 | **Connection keeps dropping** | The connection was lost four times within two hours. |
 | **Weak Wi-Fi signal** | Wi-Fi carries your traffic, and the signal was Weak for five minutes. |
 
-News about the connection replaces the news before it. Click a notification to open the history window.
+News about the connection replaces the news before it. Click a notification to open the window with the history.
 
 Beacon would rather say too little than too much:
 

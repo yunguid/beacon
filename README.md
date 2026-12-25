@@ -2,13 +2,13 @@
 
 A Mac menu bar app that constantly monitors Wi-Fi performance and network access. It needs macOS 14 or later.
 
-- The menu bar shows latency and connection health.
-- The menu names the likely place of a problem, such as Wi-Fi, the router or the internet connection.
+- An icon in the menu bar shows whether the connection works. It can show latency and connection health as numbers instead.
+- The menu behind it names the likely place of a problem, such as Wi-Fi, the router or the internet connection.
 - It also shows the Wi-Fi signal, the health of the router, the traffic of apps and a speed test.
-- A history window shows the last hour, day or week, with every outage and every move between access points.
+- A window opens with the app. It shows the connection now, and the last hour, day or week with every outage and every move between access points.
 - Notifications tell you about outages and a weak Wi-Fi signal.
 
-Beacon does less work while its menu is closed, and still less on battery. It is in early development and has no release yet, so you build it yourself.
+Beacon does less work while its menu is closed, and still less on battery. It goes on measuring while its window is closed. It is in early development and has no release yet, so you build it yourself.
 
 ## Build
 
@@ -18,7 +18,7 @@ You need the Xcode Command Line Tools with Swift 6 or later.
 git clone https://github.com/yunguid/beacon.git
 cd beacon
 make test   # run the tests, which takes some minutes
-make run    # build and open Beacon.app
+make run    # build and open Beacon.app, with its window
 ```
 
 [Development](docs/DEVELOPMENT.md) has the other commands. It also has [checks for the first hour on a real Mac](docs/DEVELOPMENT.md#the-first-hour).
