@@ -553,7 +553,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(contains(github.event.head_commit.message, '[only27]') && '["xcode-27"]' || '["macos-26", "xcode-27", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -561,7 +561,10 @@ jobs:
       - run: |
           make app ARCHS=arm64
           swiftc -O try/ui.swift -o /tmp/ui
-      - run: bash try/window.sh
+      - run: bash try/news.sh
+        timeout-minutes: 7
+      - if: always()
+        run: bash try/window.sh
         timeout-minutes: 8
   place:
     if: contains(github.event.head_commit.message, '[place]')

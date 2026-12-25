@@ -111,6 +111,18 @@ case "item":
     }
 case "tree":
     for app in applications(args[1]) { for root in roots(accessible(app)) { dump(root, 0, args.count > 2 ? Int(args[2])! : 9) } }
+case "bar":
+    // The titles of the menus at the left of the menu bar, with their rows.
+    for app in applications(args[1]) {
+        guard let bar = read(accessible(app), "AXMenuBar") else { print("no menu bar"); continue }
+        for menu in children(bar as! AXUIElement) {
+            let rows = children(menu).flatMap(children)
+            print("MENU", string(menu, "AXTitle"), "at", center(frame(menu)), ":", rows.map {
+                let title = string($0, "AXTitle"), key = string($0, "AXMenuItemCmdChar"), enabled = string($0, "AXEnabled")
+                return title.isEmpty ? "-" : title + (key.isEmpty ? "" : " [\(key)\(string($0, "AXMenuItemCmdModifiers"))]") + (enabled == "1" ? "" : " (off)")
+            }.joined(separator: ", "))
+        }
+    }
 case "center":
     // The middle of the first element whose title, value or description has the text.
     outer: for app in applications(args[1]) {
