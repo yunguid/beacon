@@ -509,7 +509,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, xcode-27, macos-15]
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[only27]') && '["xcode-27"]' || '["macos-26", "xcode-27", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

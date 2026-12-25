@@ -1,6 +1,7 @@
 #!/bin/bash
 # What does a person see who opens Beacon, also when the menu bar is full? Temporary.
 sed '/^say "this Mac"/,$d' try/look.sh > /tmp/common.sh; source /tmp/common.sh # bash 3.2 cannot source a pipe
+near() { local x=$($ui item Beacon | awk '{print int($1)}'); area $1 "$((x - 150)),0,300,30"; }
 bar() { grep -o 'menu_bar=\[[^]]*\]' "$log" | tail -n 1; }
 say "start"; sw_vers -productVersion
 mkdir -p "$data"; python3 try/calm.py "$data"
@@ -15,8 +16,8 @@ say "the menu from the window"
 $ui center Beacon "Menu"; choose "Menu" 2; $ui windows Beacon; screen menu-from-window; escape 1
 say "the choices"
 menu_opens 1; choose Options 1.5; menu_picture options
-choose "Latency and health" 2; area numbers "1100,0,820,30"
-menu_opens 1; choose Options 1.5; choose "Icon only" 2; area icon "1100,0,820,30"
+choose "Latency and health" 2; near numbers
+menu_opens 1; choose Options 1.5; choose "Icon only" 2; near icon
 say "without the Dock"
 menu_opens 1; choose Options 1.5; choose "Show Beacon in the Dock" 2
 $ui key 13 cmd; sleep 2; screen no-dock; echo "in front: $($ui front)"
@@ -27,9 +28,9 @@ defaults read io.github.yunguid.beacon; defaults delete io.github.yunguid.beacon
 say "a full menu bar"
 swiftc -O try/crowd.swift -o /tmp/crowd
 (/tmp/crowd 60 > /tmp/crowd.txt 2>&1 &); sleep 5; cat /tmp/crowd.txt
-open Beacon.app; sleep 15; screen crowd; bar; echo "item at $($ui item Beacon)"; $ui windows Beacon
+open Beacon.app; sleep 20; screen crowd; bar; echo "item at $($ui item Beacon)"; $ui windows Beacon
 window crowd-window
 news 20
-pkill -x crowd; sleep 3; bar
+pkill -x crowd; sleep 12; window room-again; echo "item at $($ui item Beacon)"
 pkill -TERM -x Beacon; sleep 1; pgrep -l Beacon || echo "Beacon has ended"
 exit 0
