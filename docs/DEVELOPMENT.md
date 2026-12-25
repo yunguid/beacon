@@ -192,7 +192,7 @@ If something differs from the text, write down the number of the check, the time
    tail -F ~/Library/Logs/Beacon/Beacon.log
    ```
 
-   Run `make run` in the first window. macOS asks for Location, and after your answer for Notifications. From macOS 15 it also asks for access to the local network, before or after one of these. Allow all three. Within about 15 seconds the menu bar shows something like `9ms │ 100%`. The log says `location access: granted` and `notification permission: allowed`.
+   Run `make run` in the first window. macOS asks for Location, and after your answer for Notifications. From macOS 15 it also asks for access to the local network, before or after one of these. Allow all three. The question about Notifications comes as a notification. Until you answer it, the log can say `notification permission: blocked`. Within about 15 seconds the menu bar shows something like `9ms │ 100%`. The log says `location access: granted` and `notification permission: allowed`.
 
 4. **The menu is right.** Click the menu bar item. On a good connection the first row says **No problem found.** and both scores are near 100%. The Wi-Fi row has a rating and two lines of values. If **Local router** is unavailable, look in **System Settings → Privacy & Security → Local Network** whether Beacon is allowed. Then start a large download in a browser and leave the menu open. After about four seconds **Top apps** names the browser.
 
@@ -297,7 +297,7 @@ These checks matter only when that part has changed. Some change settings of mac
 | Reading Wi-Fi | `sudo killall airportd`. Wi-Fi can drop for a moment. | The log has a `[wifi]` line about the service, and the Wi-Fi row goes on. |
 | Pings | Switch Wi-Fi off and on, and let the Mac sleep. | The latency comes back, and the log does not repeat warnings with `[icmp]`. |
 | History window | Try light and dark mode and a small and a large window, and move the pointer over the charts. | No text is cut off. The upright line stands at the same time in all three charts. |
-| Permission for notifications | Block Beacon under **System Settings → Notifications** and open the menu. | **Options** has the row **Notifications are blocked in System Settings…**, and a click opens that page. |
+| Permission for notifications | Block Beacon under **System Settings → Notifications** and open the menu. | Above **History…** is the row **Notifications are blocked in System Settings…**, and a click opens that page. |
 | Click on a notification | Quit Beacon, then click an old notification of it. | Beacon starts and opens the history window. |
 
 #### Imitate a login page

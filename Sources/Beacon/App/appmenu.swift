@@ -36,6 +36,8 @@ extension AppDelegate: NSMenuDelegate {
         speedTest.target = self; speedTest.isEnabled = false; menu.addItem(speedTest); speedActionItem = speedTest
         speedTest.toolTip = speedBudgetDescription()
         menu.addItem(.separator())
+        // Not in Options, because nobody looks there for the reason why no news came.
+        alertsBlockedItem = command("Notifications are blocked in System Settings…", #selector(openAlertSettings), in: menu)
         _ = command("History…", #selector(showHistory), in: menu)
 
         let diagnosticsMenu = NSMenu()
@@ -50,7 +52,6 @@ extension AppDelegate: NSMenuDelegate {
         command("Show notifications", #selector(toggleAlerts), in: optionsMenu).state = alertSettings.alerts ? .on : .off
         weakWiFiAlertsItem = command("Show weak Wi-Fi notifications", #selector(toggleWeakWiFiAlerts), in: optionsMenu)
         weakWiFiAlertsItem?.state = alertSettings.weakWiFi ? .on : .off
-        alertsBlockedItem = command("Notifications are blocked in System Settings…", #selector(openAlertSettings), in: optionsMenu)
         updateAlertItems()
         _ = command("About Beacon", #selector(showAbout), in: optionsMenu)
         let options = NSMenuItem(title: "Options", action: nil, keyEquivalent: "")

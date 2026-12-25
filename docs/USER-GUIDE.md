@@ -35,6 +35,7 @@ The rows from top to bottom:
 | **Peak** | [The highest rates on this network](#top-apps-and-peak) |
 | **Speed test**, then **Last test** | [The result](#speed-test), until five minutes after the end of a test |
 | **Run speed test** | Starts a test |
+| **Notifications are blocked in System Settings…** | Only while macOS blocks the [notifications](#notifications) of Beacon. A click opens the right page. |
 | **History…** | [The last hour, day or week](#history) |
 | **Diagnostics** | **Open stats file** and **Open diagnostic log** show [these files](#your-data) in Finder |
 | **Options** | **Show throughput in menu bar**, the two switches for [notifications](#notifications) and **About Beacon** |
@@ -209,7 +210,7 @@ Beacon would rather say too little than too much:
 
 To turn all of them off, use **Options → Show notifications**. To turn off only the last kind, use **Options → Show weak Wi-Fi notifications**. What happens while they are off is not reported later.
 
-macOS asks once whether Beacon may send notifications. If macOS blocks them, for example because you said no, **Options** shows **Notifications are blocked in System Settings…** while **Show notifications** is on. Click it to open the right page.
+macOS asks once whether Beacon may send notifications, and it blocks them until you say yes. The question comes as a notification itself, so it is easy to miss. While macOS blocks them, the menu has the row **Notifications are blocked in System Settings…** Click it to open the right page. If you want no notifications, turn off **Options → Show notifications**, and the row disappears.
 
 ## On battery
 
