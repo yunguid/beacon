@@ -504,3 +504,20 @@ jobs:
           make app ARCHS=arm64
       - run: bash try/uploadlines.sh
         timeout-minutes: 20
+  window:
+    if: contains(github.event.head_commit.message, '[window]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, xcode-27, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          make app ARCHS=arm64
+          swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/window.sh
+        timeout-minutes: 8
