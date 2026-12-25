@@ -48,11 +48,20 @@ extension AppDelegate: NSMenuDelegate {
 
         let optionsMenu = NSMenu()
         optionsMenu.autoenablesItems = false
-        command("Show throughput in menu bar", #selector(toggleThroughput), in: optionsMenu).state = showThroughput ? .on : .off
+        optionsMenu.addItem(.sectionHeader(title: "Menu bar"))
+        for style in MenuBarStyle.allCases {
+            let choice = command(style.title, #selector(chooseMenuBarStyle), in: optionsMenu)
+            choice.representedObject = style.rawValue
+            choice.state = style == menuBarStyle ? .on : .off
+        }
+        optionsMenu.addItem(.separator())
+        command("Show Beacon in the Dock", #selector(toggleDock), in: optionsMenu).state = showInDock ? .on : .off
+        optionsMenu.addItem(.separator())
         command("Show notifications", #selector(toggleAlerts), in: optionsMenu).state = alertSettings.alerts ? .on : .off
         weakWiFiAlertsItem = command("Show weak Wi-Fi notifications", #selector(toggleWeakWiFiAlerts), in: optionsMenu)
         weakWiFiAlertsItem?.state = alertSettings.weakWiFi ? .on : .off
         updateAlertItems()
+        optionsMenu.addItem(.separator())
         _ = command("About Beacon", #selector(showAbout), in: optionsMenu)
         let options = NSMenuItem(title: "Options", action: nil, keyEquivalent: "")
         options.submenu = optionsMenu; menu.addItem(options)
@@ -79,39 +88,63 @@ extension AppDelegate: NSMenuDelegate {
 
     // MARK: - Rows
 
+    /// Rows change only while they can be seen, in the menu or in the window.
+    func showRows() {
+        if menuIsOpen { updateRows() }
+        if let historyWindow { MainActor.assumeIsolated { historyWindow.refresh() } }
+    }
+
     func updateRows() {
         updateSpeedTestRow()
         updateSpeedAction()
         speedActionItem?.toolTip = speedBudgetDescription()
-        let radio = wifiMonitor.latest
-        wifiItem?.isHidden = radio?.state == .noAdapter
-        wifiItem?.content = .wifi(radio?.ifRecent(at: Date()))
+        let now = overview()
+        wifiItem?.isHidden = now.wifi == nil
+        wifiItem?.content = now.wifi ?? .wifi(nil)
+        healthItem?.content = now.internet
+        localHealthItem?.content = now.router
+        rateItem?.content = now.traffic
         guard hasResolvedIdentity else {
-            healthItem?.content = .health(.health, status: "identifying network…")
-            localHealthItem?.content = .health(.local, status: "identifying network…")
-            rateItem?.content = .row(.traffic, value: "waiting for network…")
             topAppsItem?.content = .row(.topApps, value: "waiting for network…")
             return
         }
+        diagnosisItem?.content = now.diagnosis
         let reconnectCount = reconnects.count()
         reconnectsItem?.isHidden = reconnectCount < Configuration.monitoring.reconnectWarningCount
         let reconnectMinutes = String(format: "%g", Configuration.monitoring.reconnectWindow / 60)
         reconnectsItem?.content = .message("\(reconnectCount) reconnects in past \(reconnectMinutes) mins")
+        localHealthItem?.toolTip = identity.localRouter.map { "Router: \($0.address) on \($0.interface). Same scoring thresholds as internet health." }
+        let peak = bandwidth.peak
+        peakItem?.content = .row(.peak, value: peak == BandwidthRates() ? "—" : "\(fmtRate(peak.down))↓ / \(fmtRate(peak.up))↑")
+    }
+
+    /// The rows that the menu and the window share.
+    func overview() -> Overview {
+        var now = Overview()
+        let radio = wifiMonitor.latest
+        now.wifi = radio?.state == .noAdapter ? nil : .wifi(radio?.ifRecent(at: Date()))
+        if speedTestIsShown() { now.speedTest = speedItem?.content }
+        now.speedCommand = speedActionTitle()
+        now.canRunSpeedTest = canRunSpeedTest
+        guard hasResolvedIdentity else {
+            now.internet = .health(.health, status: "identifying network…")
+            now.router = .health(.local, status: "identifying network…")
+            now.traffic = .row(.traffic, value: "waiting for network…")
+            return now
+        }
         // Share the live five-round median with the menu bar, without health-report smoothing.
         var report = shownHealth
         report?.latencyMs = shownLatency
         report?.latencySources = shownLatency == nil ? [] : (lastLatSrc == LatencySource.icmp.rawValue ? [.icmp] : [.http])
         let routerReport = reports.router == nil ? nil : localHealthDisplay.shown
-        diagnosisItem?.content = .diagnosis(watch.diagnosis(internet: report, router: routerReport))
+        now.diagnosis = .diagnosis(watch.diagnosis(internet: report, router: routerReport))
         // Without a network every check fails, and a reason such as "IPv4" would name the wrong fault.
-        healthItem?.content = identity.type == NetType.offline
+        now.internet = identity.type == NetType.offline
             ? .health(.health, score: report?.score, parts: ["no network connection"], status: "no network connection")
             : healthMenuReadout(report)
-        localHealthItem?.content = localHealth.menuReadout(router: identity.localRouter?.address, report: routerReport)
-        localHealthItem?.toolTip = identity.localRouter.map { "Router: \($0.address) on \($0.interface). Same scoring thresholds as internet health." }
-        rateItem?.content = .row(.traffic, value: "\(fmtRate(bandwidth.display.down))↓ / \(fmtRate(bandwidth.display.up))↑")
-        let peak = bandwidth.peak
-        peakItem?.content = .row(.peak, value: peak == BandwidthRates() ? "—" : "\(fmtRate(peak.down))↓ / \(fmtRate(peak.up))↑")
+        now.router = localHealth.menuReadout(router: identity.localRouter?.address, report: routerReport)
+        now.traffic = .row(.traffic, value: "\(fmtRate(bandwidth.display.down))↓ / \(fmtRate(bandwidth.display.up))↑")
+        return now
     }
 
     /// This row has a rhythm of its own, so it follows the time of the caller.
@@ -145,10 +178,11 @@ extension AppDelegate: NSMenuDelegate {
 
     // MARK: - Options
 
-    @objc func toggleThroughput(_ sender: NSMenuItem) {
-        showThroughput.toggle()
-        UserDefaults.standard.set(showThroughput, forKey: Self.showThroughputKey)
-        sender.state = showThroughput ? .on : .off
+    @objc func chooseMenuBarStyle(_ sender: NSMenuItem) {
+        guard let style = (sender.representedObject as? String).flatMap(MenuBarStyle.init) else { return }
+        menuBarStyle = style
+        UserDefaults.standard.set(style.rawValue, forKey: Self.menuBarStyleKey)
+        for item in sender.menu?.items ?? [] where item.action == sender.action { item.state = item === sender ? .on : .off }
         updateTitle()
     }
 
@@ -181,9 +215,6 @@ extension AppDelegate: NSMenuDelegate {
 
     // MARK: - Commands
 
-    /// Without the attribute only the methods of the delegate protocols belong to the main actor.
-    @MainActor @objc func showHistory(_ sender: Any?) { historyWindow?.show() }
-
     @objc func revealDiagnosticLog() {
         let log = DiagLog.shared
         log.info("app", "diagnostic log revealed")
@@ -204,7 +235,7 @@ extension AppDelegate: NSMenuDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    @objc func showAbout(_ sender: Any?) {
+    @MainActor @objc func showAbout(_ sender: Any?) {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         let paragraphStyle = NSMutableParagraphStyle()
@@ -215,6 +246,7 @@ extension AppDelegate: NSMenuDelegate {
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
             .paragraphStyle: paragraphStyle
         ])
+        updateDock(windowIsOpen: true)
         NSApp.unhideWithoutActivation()
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
@@ -223,17 +255,5 @@ extension AppDelegate: NSMenuDelegate {
             .version: build,
             .credits: credits
         ])
-    }
-
-    /// For the history window and for the About panel, which belongs to AppKit.
-    @MainActor func hideWithTheLastWindow() {
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
-            let closed = note.object as? NSWindow
-            // The window counts as visible until the close is done.
-            DispatchQueue.main.async {
-                let app = NSApplication.shared
-                if HistoryWindowController.isLeftWithoutAWindow(after: closed, isActive: app.isActive, windows: app.windows) { app.hide(nil) }
-            }
-        }
     }
 }

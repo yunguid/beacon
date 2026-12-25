@@ -42,9 +42,11 @@ struct OccasionalJob {
 }
 
 /// Connects the parts: measures, asks `ConnectionWatch` what it means, and shows it. The menu is in
-/// appmenu.swift and the speed test in speedtestmenu.swift.
+/// appmenu.swift, the window and the Dock in appwindow.swift and the speed test in speedtestmenu.swift.
 class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     var statusRenderer: StatusBarRenderer?
+    /// The one of the item in the menu bar. The window can open it too.
+    var menu: NSMenu?
     var diagnosisItem: MenuReadoutItem?
     var wifiItem: MenuReadoutItem?
     var weakWiFiAlertsItem: NSMenuItem?
@@ -77,9 +79,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     let appBandwidthMonitor = AppBandwidthMonitor()
     var appBandwidthDisplay = AppBandwidthDisplay()
     var connectionDisplay = ConnectionDisplay()
-    static let showThroughputKey = "showThroughputInMenuBar"
-    /// Off by default: throughput lives in the menu to keep the menu bar item narrow.
-    var showThroughput = UserDefaults.standard.bool(forKey: AppDelegate.showThroughputKey)
+    static let menuBarStyleKey = "menuBarStyle"
+    var menuBarStyle = UserDefaults.standard.string(forKey: AppDelegate.menuBarStyleKey).flatMap(MenuBarStyle.init) ?? .icon
     var localHealthItem: MenuReadoutItem?
     var localHealth = LocalHealthTracker()
     var localHealthDisplay = HealthDisplay()
@@ -156,8 +157,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         }
         let history = HistoryStore(directory: dataFolder)
         self.history = history
-        historyWindow = HistoryWindowController(history: history)
-        hideWithTheLastWindow()
+        makeWindow(history: history)
         let notifier = Notifier()
         notifier.onClick = { [weak self] in self?.showHistory(nil) }
         notifier.onPermissionChange = { [weak self] in
@@ -167,9 +167,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         self.notifier = notifier
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusRenderer = StatusBarRenderer(statusItem: item)
-        statusRenderer?.render(lat: "…", health: StatusBarRenderer.calibratingText, down: "0B", up: "0B",
-                               showThroughput: false, calibrating: true)
-        item.menu = makeMenu()
+        updateTitle()
+        menu = makeMenu()
+        item.menu = menu
 
         let lm = CLLocationManager()
         lm.delegate = self
@@ -188,6 +188,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         watchdog.start()
         updateTitle()
         heartbeat()
+        // Whoever opens an app wants to see it. A login item opens by itself.
+        if !Self.isOpenedAtLogin(NSAppleEventManager.shared().currentAppleEvent) { showHistory(nil) }
     }
 
     /// Starts everything that repeats or reports by itself.
@@ -282,7 +284,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             + " fds=\(ResourceUsage.openFileDescriptors().map(String.init) ?? "?")"
             + " threads=\(ResourceUsage.threadCount().map(String.init) ?? "?") footprint=\(mb)MB"
             + " last_probe=\(sinceCycle) ago\(cpuText) \(Diagnostics.shared.summary)"
-            + " network=\(identity.network ?? "-") type=\(identity.type) level=\(clock.level.rawValue)")
+            + " network=\(identity.network ?? "-") type=\(identity.type) level=\(clock.level.rawValue)"
+            + " menu_bar=[\(statusRenderer?.place ?? "none")]")
         // The probe loop has no unbounded waits, so a long silence while awake means a bug.
         let quiet = now - max(lastCycleAt ?? launchedAt, lastWakeAt)
         if quiet > Configuration.logging.probeQuietWarning {
@@ -577,7 +580,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         let isNewState = reading.state != wifiState
         wifiState = reading.state
         keep(watch.add(reading))
-        if isNewState { refresh() } else if menuIsOpen { updateRows() }
+        if isNewState { refresh() } else { showRows() }
     }
 
     func showAppBandwidth(_ snapshot: AppBandwidthSnapshot?, at: TimeInterval = BandwidthClock.now()) {
@@ -596,9 +599,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     /// Draws the menu bar item, and the menu while it is open.
     func updateTitle() {
         guard hasResolvedIdentity else {
-            statusRenderer?.render(lat: "…", health: StatusBarRenderer.calibratingText,
-                                   down: "0B", up: "0B", showThroughput: false, calibrating: true)
-            if menuIsOpen { updateRows() }
+            if menuBarStyle == .icon {
+                statusRenderer?.render(icon: .measuring, help: "Beacon is measuring…")
+            } else {
+                statusRenderer?.render(lat: "…", health: StatusBarRenderer.calibratingText,
+                                       down: "0B", up: "0B", showThroughput: false, calibrating: true)
+            }
+            showRows()
             return
         }
         let lat: String
@@ -614,10 +621,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
         let baseHealth = report.map { "\($0.score)%" } ?? (calibrating ? StatusBarRenderer.calibratingText : "")
         let hasWarning = !recent.isEmpty || report?.ipv4Unavailable == true
         let healthText = hasWarning ? "\(baseHealth) ⚠" : baseHealth
-        statusRenderer?.render(lat: lat, health: healthText,
-                               down: fmtRate(bandwidth.display.down), up: fmtRate(bandwidth.display.up),
-                               showThroughput: showThroughput, calibrating: calibrating, hasWarning: hasWarning)
-        if menuIsOpen { updateRows() }
+        if menuBarStyle == .icon {
+            statusRenderer?.render(icon: statusIcon(hasWarning: hasWarning),
+                                   help: "Beacon: latency \(lat)" + (report.map { ", health \($0.score)%" } ?? ""))
+        } else {
+            statusRenderer?.render(lat: lat, health: healthText,
+                                   down: fmtRate(bandwidth.display.down), up: fmtRate(bandwidth.display.up),
+                                   showThroughput: menuBarStyle == .throughput, calibrating: calibrating, hasWarning: hasWarning)
+        }
+        showRows()
+    }
+
+    /// What the user should know first comes first.
+    func statusIcon(hasWarning: Bool) -> StatusIcon {
+        if identity.type == NetType.offline || reports.internet?.internetReachable == false { return .offline }
+        if hasWarning || watch.diagnosis.map({ $0.location != .none && $0.location != .unknown }) == true { return .trouble }
+        return reports.internet == nil ? .measuring : .good
     }
 
     /// The smoothed score, but only while there are measurements for one.
