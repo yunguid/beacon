@@ -470,3 +470,37 @@ jobs:
           cd with-tools/beacon
           make test 2>&1 | grep -Ev '^(◇|✔ Test [a-zA-Z0-9]+\()' | tail -40
           exit ${PIPESTATUS[0]}
+  blocked:
+    if: contains(github.event.head_commit.message, '[blocked]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          make app ARCHS=arm64
+          swiftc -O try/ui.swift -o /tmp/ui
+      - run: bash try/blocked.sh
+        timeout-minutes: 5
+  upload:
+    if: contains(github.event.head_commit.message, '[upload]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          python3 try/trace.py . && python3 try/variants.py .
+          make app ARCHS=arm64
+      - run: bash try/uploadlines.sh
+        timeout-minutes: 20
