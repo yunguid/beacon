@@ -160,7 +160,8 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func releasingTheClockStopsTheTimer() async {
         let (stream, continuation) = AsyncStream<Void>.makeStream()
         var clock: WakeClock? = WakeClock(level: .menuOpen, activity: idle, queue: queue)
-        weak var released = clock
+        weak var released: WakeClock?
+        released = clock
         queue.sync { clock?.start { _ in continuation.yield() } }
         var wakes = stream.makeAsyncIterator()
         await wakes.next()
