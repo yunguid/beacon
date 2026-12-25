@@ -22,6 +22,35 @@ struct StableWidth {
     }
 }
 
+/// What the item in the menu bar shows. Beside a camera notch only a few items have a place, and macOS
+/// hides the others, so the narrow one comes first.
+enum MenuBarStyle: String, CaseIterable {
+    case icon, health, throughput
+
+    var title: String {
+        switch self {
+        case .icon: return "Icon only"
+        case .health: return "Latency and health"
+        case .throughput: return "Latency, health and throughput"
+        }
+    }
+}
+
+/// The item without numbers.
+enum StatusIcon: CaseIterable {
+    case good, trouble, offline
+    /// Nothing is known yet. This one is pale.
+    case measuring
+
+    var symbol: String {
+        switch self {
+        case .good, .measuring: return "dot.radiowaves.left.and.right"
+        case .trouble: return "exclamationmark.triangle"
+        case .offline: return "network.slash"
+        }
+    }
+}
+
 /// Draws formatted measurements and owns the status item's layout and animation state.
 final class StatusBarRenderer {
     private static let statusFont = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
@@ -55,6 +84,8 @@ final class StatusBarRenderer {
         var width: CGFloat
     }
     private var painted: Painted?
+    /// nil while the item shows numbers.
+    private var paintedIcon: StatusIcon?
 
     init(statusItem: NSStatusItem) {
         self.statusItem = statusItem
@@ -66,8 +97,36 @@ final class StatusBarRenderer {
         spinnerTimer?.invalidate()
     }
 
+    /// macOS hides an item that has no room, and tells nobody. The log keeps where this one is.
+    var place: String {
+        guard let window = statusItem.button?.window else { return "none" }
+        return String(format: "x=%.0f width=%.0f %@", window.frame.minX, window.frame.width,
+                      window.occlusionState.contains(.visible) ? "visible" : "hidden")
+    }
+
+    func render(icon: StatusIcon, help: String) {
+        guard let button = statusItem.button else { return }
+        if button.toolTip != help { button.toolTip = help }
+        guard paintedIcon != icon else { return }
+        paintedIcon = icon
+        painted = nil
+        statusWidth = StableWidth()
+        setSpinning(false)
+        let image = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: "Beacon")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .medium))
+        image?.isTemplate = true
+        button.appearsDisabled = icon == .measuring
+        statusItem.length = ceil(max(18, image?.size.width ?? 0))
+        button.image = image
+    }
+
     func render(lat: String, health: String, down: String, up: String,
                 showThroughput: Bool, calibrating: Bool, hasWarning: Bool = false) {
+        if paintedIcon != nil {
+            paintedIcon = nil
+            statusItem.button?.appearsDisabled = false
+            statusItem.button?.toolTip = nil
+        }
         if self.showThroughput != showThroughput {
             // Hiding should narrow the item now, not after the usual shrink delay.
             statusWidth = StableWidth()

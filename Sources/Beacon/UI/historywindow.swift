@@ -13,6 +13,7 @@ import SwiftUI
 /// Shows the values it was made with. The controller makes a new one after every change, so
 /// nothing in here reads or waits.
 struct HistoryView: View {
+    let overview: OverviewPane
     let content: HistoryFeed.Content
     let range: HistoryRange
     let select: (HistoryRange) -> Void
@@ -20,6 +21,8 @@ struct HistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            overview
+            Divider()
             Picker("Range", selection: Binding(get: { range }, set: { select($0) })) {
                 ForEach(HistoryRange.allCases) { range in
                     Text(range.title).tag(range)
@@ -522,14 +525,22 @@ private final class HistoryWindow: NSWindow {
     }
 }
 
-/// Opens the history window. The window, its views, the data and the timer exist only while it
-/// is open.
+/// Opens the window: the state of the connection now, and the history below it. The window, its
+/// views, the data and the timer exist only while it is open.
 @MainActor
 final class HistoryWindowController: NSObject, NSWindowDelegate {
     private static let frameName = "BeaconHistory"
 
     private(set) var window: NSWindow?
     private(set) var feed: HistoryFeed?
+    /// What the upper part shows.
+    private(set) var overview = Overview() {
+        didSet { if overview != oldValue { draw() } }
+    }
+    var currentOverview: () -> Overview = { Overview() }
+    var runSpeedTest: () -> Void = {}
+    var openMenu: () -> Void = {}
+    private var page: NSHostingView<HistoryView>?
     private let history: any HistoryReading
 
     init(history: any HistoryReading) {
@@ -539,6 +550,7 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
 
     /// Opens the window, or brings the open one to the front.
     func show() {
+        overview = currentOverview()
         let app = NSApplication.shared
         let window = self.window ?? open()
         if window.isMiniaturized { window.deminiaturize(nil) }
@@ -553,18 +565,15 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
 
     private func open() -> NSWindow {
         let feed = HistoryFeed(history: history)
-        let page = NSHostingView(rootView: Self.page(feed))
+        let page = NSHostingView(rootView: view(feed))
         // The person sets the size of the window, not its content.
         page.sizingOptions = []
-        feed.onChange = { [weak feed, weak page] in
-            guard let feed, let page else { return }
-            page.rootView = Self.page(feed)
-        }
+        feed.onChange = { [weak self] in self?.draw() }
 
-        let window = HistoryWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 720),
+        let window = HistoryWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 780),
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                    backing: .buffered, defer: false)
-        window.title = "Beacon History"
+        window.title = "Beacon"
         window.contentView = page
         window.contentMinSize = NSSize(width: 480, height: 420)
         // This class releases it. AppKit would do that a second time.
@@ -575,12 +584,18 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
         if !window.setFrameUsingName(Self.frameName) { window.center() }
         window.setFrameAutosaveName(Self.frameName)
         self.feed = feed
+        self.page = page
         self.window = window
         return window
     }
 
-    private static func page(_ feed: HistoryFeed) -> HistoryView {
-        HistoryView(content: feed.content, range: feed.range,
+    private func draw() {
+        if let feed { page?.rootView = view(feed) }
+    }
+
+    private func view(_ feed: HistoryFeed) -> HistoryView {
+        HistoryView(overview: OverviewPane(overview: overview, runSpeedTest: runSpeedTest, openMenu: openMenu),
+                    content: feed.content, range: feed.range,
                     select: { [weak feed] range in feed?.select(range) },
                     reload: { [weak feed] in feed?.reload() })
     }
@@ -589,15 +604,25 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
     func windowDidMiniaturize(_ notification: Notification) { updateVisibility() }
     func windowDidDeminiaturize(_ notification: Notification) { updateVisibility() }
 
+    private var canBeSeen: Bool {
+        window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
+    }
+
     private func updateVisibility() {
-        guard let window else { return }
-        feed?.setVisible(window.occlusionState.contains(.visible) && !window.isMiniaturized)
+        feed?.setVisible(canBeSeen)
+        refresh()
+    }
+
+    /// Call this whenever the connection has new values. A window that nobody can see stays as it is.
+    func refresh() {
+        if canBeSeen { overview = currentOverview() }
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let window else { return }
         feed?.close()
         feed = nil
+        page = nil
         self.window = nil
         window.delegate = nil
         // The next window needs the name.
@@ -607,14 +632,14 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
         DispatchQueue.main.async { window.contentView = nil }
     }
 
-    /// An app without a Dock icon stays active when its last window has closed, and no app gets the
-    /// keys then. Hiding Beacon activates the next app in line. The item in the menu bar stays, but
-    /// an open About panel would disappear.
+    /// An app stays active when its last window has closed, and no app gets the keys then. Hiding
+    /// Beacon activates the next app in line. The item in the menu bar stays, but an open About panel
+    /// would disappear.
     ///
     /// The item and the menu have windows of their own, without a title bar. The menu closes just before
     /// its command opens the history or the About panel. Hiding then would take the new window away.
-    static func isLeftWithoutAWindow(after closed: NSWindow?, isActive: Bool, windows: [NSWindow]) -> Bool {
-        isActive && closed?.styleMask.contains(.titled) == true
+    static func isLeftWithoutAWindow(after closed: NSWindow?, windows: [NSWindow]) -> Bool {
+        closed?.styleMask.contains(.titled) == true
             && !windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
     }
 }
@@ -626,8 +651,9 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
 struct HistoryWindowPreviews: PreviewProvider {
     static var previews: some View {
         ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
-            HistoryView(content: content, range: .hour, select: { _ in }, reload: {})
-                .frame(width: 760, height: 720)
+            HistoryView(overview: OverviewPane(overview: Overview(), runSpeedTest: {}, openMenu: {}),
+                        content: content, range: .hour, select: { _ in }, reload: {})
+                .frame(width: 760, height: 780)
                 .preferredColorScheme(scheme)
         }
     }

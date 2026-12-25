@@ -8,7 +8,12 @@ extension AppDelegate {
     static let speedTestStarts = MenuReadout.detail(.result, "Measuring latency…")
 
     func updateSpeedTestRow(at now: TimeInterval = BandwidthClock.now()) {
-        speedItem?.isHidden = !speedTestRunning && !(speedResultExpiresAt.map { now < $0 } ?? false)
+        speedItem?.isHidden = !speedTestIsShown(at: now)
+    }
+
+    /// A result stays for a few minutes.
+    func speedTestIsShown(at now: TimeInterval = BandwidthClock.now()) -> Bool {
+        speedTestRunning || speedResultExpiresAt.map { now < $0 } ?? false
     }
 
     /// Seconds until the next test may start. A running one can always be cancelled.
@@ -20,9 +25,11 @@ extension AppDelegate {
         return pathIsLowData ? "Run speed test (Low Data Mode)" : "Run speed test"
     }
 
+    var canRunSpeedTest: Bool { hasResolvedIdentity && speedTestWait == 0 }
+
     func updateSpeedAction() {
         speedActionItem?.title = speedActionTitle()
-        speedActionItem?.isEnabled = hasResolvedIdentity && speedTestWait == 0
+        speedActionItem?.isEnabled = canRunSpeedTest
     }
 
     func speedBudgetDescription() -> String {
@@ -35,7 +42,7 @@ extension AppDelegate {
         if speedTestRunning {
             speedControl?.cancel()
             speedItem?.content = .detail(.result, "Cancelling…")
-            return
+            return showRows()
         }
         guard speedTestWait == 0 else { return updateSpeedAction() }
         let lowData = pathIsLowData
@@ -50,6 +57,7 @@ extension AppDelegate {
         bumpEpoch()
         pollProbes()
         updateSpeedAction()
+        showRows()
         let testIdentity = identity
         identityLock.lock(); let testPath = pathGeneration; identityLock.unlock()
         // Path changes are seen at once; identity changes (a new SSID or router) a poll later.
@@ -73,6 +81,7 @@ extension AppDelegate {
                         let rate = mbps.map { $0 < 10 ? String(format: " %.1f Mbps", $0) : String(format: " %.0f Mbps", $0) } ?? ""
                         self.speedItem?.content = .detail(.result, "Testing \(direction.rawValue)…\(rate)")
                     }
+                    self.showRows()
                 }
             })
             var result = measured
@@ -93,6 +102,7 @@ extension AppDelegate {
                 self.speedResultExpiresAt = BandwidthClock.now() + config.resultLifetime
                 self.updateSpeedTestRow()
                 self.updateSpeedAction()
+                self.showRows()
                 DiagLog.shared.info("speedtest", "\(status.rawValue) \(result.title) | \(result.detail)")
                 let obj = SpeedTestStatsSnapshot(result: result, identity: testIdentity).json
                 if let line = jsonLine(obj) { self.appendStatsLine(line) }

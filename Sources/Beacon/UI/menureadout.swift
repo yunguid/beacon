@@ -129,7 +129,7 @@ final class MenuReadoutItem: NSMenuItem {
 
 final class MenuReadoutView: NSView {
     static let width: CGFloat = 358
-    private static let warningColor = NSColor(name: nil) { appearance in
+    static let warningColor = NSColor(name: nil) { appearance in
         if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
             return NSColor(calibratedRed: 1, green: 0.69, blue: 0.29, alpha: 1)
         }
