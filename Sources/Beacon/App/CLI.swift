@@ -45,7 +45,9 @@ enum CLI {
     private static func sample() -> Int32 {
         let bandwidth = measureBandwidth()
         let down = bandwidth.rates.down, up = bandwidth.rates.up
-        let r = Latency.measure(gateway: nil)
+        var r = Latency.measure(gateway: nil)
+        // There may well be a router. A ping to it would make macOS ask for the local network.
+        r.gatewayOutcome = .unmeasured("skipped")
         let id = resolveIdentitySample()
         let latStr = r.ms.map { String(format: "%.1f", $0) } ?? "nan"
         let netName = id.network ?? "none"
