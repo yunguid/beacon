@@ -44,3 +44,5 @@ $ui key 13 cmd; sleep 2; $ui apps | grep Beacon
 news 30
 pkill -TERM -x Beacon; sleep 2; pgrep -l Beacon || echo "Beacon has ended"
 exit 0
+
+# Second look: Cancel on a slow line.
