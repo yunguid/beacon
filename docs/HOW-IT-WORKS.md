@@ -448,7 +448,7 @@ A full ten-second measurement also gives the stats file a [snapshot of the open 
 
 The speed test measures download and upload against Cloudflare (`speed.cloudflare.com`). It should be accurate from a satellite link to gigabit fiber and use as little data as it can.
 
-- Four connections run at once, because a single one often cannot fill a fast or lossy link.
+- Four connections run at once, because a single one often cannot fill a fast or lossy link. An upload uses eight if the download reached 50 Mbps. Its 12 MB are gone in half a second on a line of 200 Mbps, and four requests at a time do not fill the line that soon. On a slow line, eight first requests would take too long.
 - Requests start at 64 KB and grow or shrink between 16 KB and 8 MB. Each should take about 0.75 seconds for download and 0.4 seconds for upload, or longer on a link with high latency.
 - Downloads skip the sizes between 1 and 2 MB. Cloudflare serves about 30 downloads of 1.1 to 2 MB to one address, and then refuses more of this size for an hour. One speed test could use up to 8 of them.
 - Throughput is the number of bytes that all connections moved per second, without the ramp-up. The ramp-up is one second, or four idle round trips if that is longer, and at most three seconds. At least the last half of the bytes always counts. When the data is used up, the tail in which connections finish one by one does not count.
@@ -460,7 +460,7 @@ The speed test measures download and upload against Cloudflare (`speed.cloudflar
 | Data use | Budget |
 | --- | --- |
 | Normal | 32 MB: up to 20 MB download, the rest (at least 12 MB) upload |
-| Very fast links (at least 150 Mbps when a direction reaches its limit) | Grows once for each direction, to 40 MB download and 64 MB in total |
+| Fast links (at least 150 Mbps when a direction reaches its limit, or less than a second until then) | Grows once for each direction, to 40 MB download and 64 MB in total |
 | Low Data Mode or a metered network such as an iPhone hotspot | 8 MB, never grows |
 
 Every request reserves its full size before it starts, and nothing is given back. The payload can therefore never exceed the budget. HTTP and TLS add about 1 to 3%.

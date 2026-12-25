@@ -153,7 +153,7 @@ A result looks like **Last test: 268↓ / 41↑ Mbps · 9ms, 38ms loaded**. It s
 | Network | Data used |
 | --- | --- |
 | Most connections | Up to 32 MB |
-| Connections from 150 Mbps | Up to 64 MB |
+| Connections from about 100 Mbps | Up to 64 MB |
 | Low Data Mode, or a metered network such as an iPhone hotspot | Up to 8 MB |
 
 A result with `≥`, such as **≥480↓**, is a lower limit. The data was used up before the connection showed its full rate.
