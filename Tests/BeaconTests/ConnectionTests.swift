@@ -81,4 +81,46 @@ import Testing
         display.record(nil, at: 27)
         #expect(display.title(at: 27) == "Connections: unavailable")
     }
+
+    @Test func unquotesCSVProcessLabelsWithCommasAndQuotes() throws {
+        let output = header + "\"Acme, Inc.420\",,,999,9999,999,9999,\n" + header + """
+        "Acme, Inc.420",,,5,500,3,300,
+        tcp4 192.0.2.1:50000<->198.51.100.2:443,en0,Established,5,500,3,300,
+        "App ""One"", LLC.421",,,2,200,0,0,
+        udp6 2001:db8::1.51000<->2001:db8::2.443,en0,,2,200,0,0,
+        """
+        let counts = try #require(ConnectionCounts.parse(output))
+        #expect(counts.open == 2)
+        #expect(counts.receiving == 2)
+        #expect(counts.sending == 1)
+        #expect(counts.processCounts == [420: 1, 421: 1])
+        #expect(counts.packetsReceived == 7)
+        #expect(counts.packetsSent == 3)
+        #expect(counts.processPackets == [
+            420: PacketCounts(received: 5, sent: 3),
+            421: PacketCounts(received: 2, sent: 0)
+        ])
+    }
+
+    @Test func skipsMalformedSocketRowsAndUsesHeaderColumnIndices() throws {
+        let reordered = ",interface,state,bytes_out,packets_out,bytes_in,packets_in,\n"
+        let output = reordered + "ExampleApp.77,,,99,9,99,9,\n" + reordered + """
+        ExampleApp.77,,,40,4,30,3,
+        tcp4 192.0.2.1:50001<->198.51.100.2:443,en0,Established,40,4,30,3,
+        tcp4 192.0.2.1:50002<->198.51.100.3:443,en0,Established,bad,1,10,1,
+        tcp4 192.0.2.1:50003<->198.51.100.4:443,en0,Established,10,-1,10,1,
+        udp4 192.0.2.1:50004<->198.51.100.5:443,en0,,0,0,20,2,
+        """
+        let counts = try #require(ConnectionCounts.parse(output))
+        #expect(counts.open == 2)
+        #expect(counts.receiving == 2)
+        #expect(counts.sending == 1)
+        #expect(counts.packetsReceived == 5)
+        #expect(counts.packetsSent == 4)
+        #expect(counts.processCounts == [77: 2])
+
+        // A table header missing required counter columns must still fail parsing.
+        let missingColumns = ",interface,state,bytes_in,bytes_out,\n"
+        #expect(ConnectionCounts.parse(missingColumns + missingColumns) == nil)
+    }
 }

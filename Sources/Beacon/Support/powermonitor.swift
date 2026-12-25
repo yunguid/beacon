@@ -34,7 +34,10 @@ final class PowerMonitor {
     }
 
     deinit {
-        if let powerSourceEvents { CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceEvents, .commonModes) }
+        if let powerSourceEvents {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceEvents, .commonModes)
+            CFRunLoopSourceInvalidate(powerSourceEvents)
+        }
         if let lowPowerModeEvents { NotificationCenter.default.removeObserver(lowPowerModeEvents) }
     }
 

@@ -864,4 +864,81 @@ private func gaps(_ times: [TimeInterval], after start: TimeInterval = 60) -> [T
             #expect(signs.webAccessInDoubt(at: at + 1), "at \(at)")
         }
     }
+
+    @Test func routerLaneSpacingStaysPositiveOnBattery() {
+        var now: TimeInterval = 0
+        var localCalls: [TimeInterval] = []
+        let router = LocalRouter(interface: "en0", address: "192.0.2.1")
+        let identity = Identity(iface: "en0", type: NetType.wifi, network: "Example Network", bssid: nil,
+                                router: router.address, rssi: nil, noise: nil, txRate: nil, channel: nil,
+                                localRouter: router)
+        let transport = LiveProbes.Transport(
+            ping: { _, _ in .reply(.init(ms: 20, hops: 12)) },
+            website: { _, _ in .init(outcome: .ok, seconds: 0.1) },
+            portal: { .internet },
+            fallback: { _ in 60 },
+            local: { _, _, _ in
+                localCalls.append(now)
+                return .init(method: .icmp, outcome: .reply(.init(ms: 3, hops: nil)))
+            }
+        )
+        let probes = LiveProbes(transport: transport, clock: { now }, worker: { let finish = $0(); finish() }, concurrently: { $0() })
+        probes.poll(identity: identity, epoch: 1, paused: false, interval: 10, now: now)
+        // Advance past calibration so `trouble` is false and battery pace (10s) applies.
+        now = 20
+        probes.poll(identity: identity, epoch: 1, paused: false, interval: 10, now: now)
+        #expect(!probes.trouble)
+        // Polls inside localConfirmationInterval * (1 - earlyShare) = 0.85s must not fire the router lane.
+        for t in [20.1, 20.5, 20.8] {
+            now = t
+            probes.poll(identity: identity, epoch: 1, paused: false, interval: 10, now: now)
+        }
+        #expect(localCalls == [0, 20])
+        now = 20.86
+        probes.poll(identity: identity, epoch: 1, paused: false, interval: 10, now: now)
+        #expect(localCalls == [0, 20, 20.86])
+        // On power (pace = 3s), slack scales to the router lane instead of compressing it by 45%.
+        now = 21.46
+        probes.poll(identity: identity, epoch: 1, paused: false, interval: 3, now: now)
+        #expect(localCalls == [0, 20, 20.86])
+    }
+
+    @Test func freshGatewayRTTSurvivesSingleLostOrUnmeasuredRouterProbe() {
+        var now: TimeInterval = 0
+        var routerOutcome: Latency.PingOutcome = .reply(.init(ms: 4, hops: nil))
+        var wanGateways: [Double?] = []
+        let router = LocalRouter(interface: "en0", address: "192.0.2.1")
+        let identity = Identity(iface: "en0", type: NetType.wifi, network: "Example Network", bssid: nil,
+                                router: router.address, rssi: nil, noise: nil, txRate: nil, channel: nil,
+                                localRouter: router)
+        let transport = LiveProbes.Transport(
+            ping: { _, _ in .reply(.init(ms: 20, hops: 12)) },
+            website: { _, _ in .init(outcome: .ok, seconds: 0.1) },
+            portal: { .internet },
+            fallback: { _ in 60 },
+            local: { _, _, _ in .init(method: .icmp, outcome: routerOutcome) }
+        )
+        let probes = LiveProbes(transport: transport, clock: { now }, worker: { let finish = $0(); finish() }, concurrently: { $0() })
+        probes.receive = { _, event in
+            if case .wan(_, _, _, _, let gwMs) = event { wanGateways.append(gwMs) }
+        }
+        probes.poll(identity: identity, epoch: 1, paused: false, interval: 3, now: now)
+        #expect(!wanGateways.isEmpty && wanGateways.allSatisfy { $0 == 4 })
+        wanGateways.removeAll()
+        now = 3
+        routerOutcome = .lost
+        probes.poll(identity: identity, epoch: 1, paused: false, interval: 3, now: now)
+        #expect(!wanGateways.isEmpty && wanGateways.allSatisfy { $0 == 4 })
+        wanGateways.removeAll()
+        now = 6
+        routerOutcome = .unmeasured("busy")
+        probes.poll(identity: identity, epoch: 1, paused: false, interval: 3, now: now)
+        #expect(!wanGateways.isEmpty && wanGateways.allSatisfy { $0 == 4 })
+        // Once gatewayFreshFor (10s) elapses without a fresh reply, gateway RTT expires naturally.
+        wanGateways.removeAll()
+        now = 12
+        routerOutcome = .lost
+        probes.poll(identity: identity, epoch: 1, paused: false, interval: 3, now: now)
+        #expect(!wanGateways.isEmpty && wanGateways.allSatisfy { $0 == nil })
+    }
 }

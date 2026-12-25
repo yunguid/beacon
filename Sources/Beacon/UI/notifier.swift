@@ -6,7 +6,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// The user clicked an alert.
     var onClick: (() -> Void)?
     /// `permission` has a new value.
-    var onPermissionChange: (() -> Void)?
+    var onPermissionChange: (() -> Void)? {
+        didSet {
+            if onPermissionChange != nil, permission != .unknown { onPermissionChange?() }
+        }
+    }
 
     private(set) var permission = AlertPermission.unknown {
         didSet {
@@ -26,7 +30,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             ? UNUserNotificationCenter.current() : nil
         super.init()
         center?.delegate = self
-        refreshPermission()
     }
 
     /// The user can change the permission in System Settings at any time, and macOS does not say so.
@@ -44,7 +47,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// macOS shows its question once and remembers the answer. Later calls show nothing.
     func requestPermission() {
-        center?.requestAuthorization(options: [.alert, .sound]) { [weak self] _, error in
+        center?.requestAuthorization(options: [.alert]) { [weak self] _, error in
             // `permission` does not say why. A user who said no may end up here too, so it is no warning.
             if let error { DiagLog.shared.info("alert", "notification permission not given: \(error.localizedDescription)") }
             DispatchQueue.main.async { [weak self] in self?.refreshPermission() }
@@ -76,11 +79,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     // macOS calls these on a queue of its own. Their Objective-C names are written out because the
     // methods are optional: with another name they would never be called, and nothing would say so.
 
+    static func presentationOptions(hasSound: Bool) -> UNNotificationPresentationOptions {
+        hasSound ? [.banner, .list, .sound] : [.banner, .list]
+    }
+
     /// Without this macOS shows no alert while Beacon is the active app.
     @objc(userNotificationCenter:willPresentNotification:withCompletionHandler:)
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .list, .sound])
+        completionHandler(Self.presentationOptions(hasSound: notification.request.content.sound != nil))
     }
 
     @objc(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:)

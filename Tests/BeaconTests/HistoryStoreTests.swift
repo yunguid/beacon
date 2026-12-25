@@ -373,6 +373,58 @@ private func waitUntil(_ condition: () -> Bool) -> Bool {
             #expect(points.first { $0.health == 0 } == HistoryPoint(at: date(15_015), seconds: 60, loss: 1, health: 0))
         }
     }
+
+    @Test func nonFiniteOrNonPositiveSecondsAreRejected() throws {
+        try withDirectory { directory in
+            let store = HistoryStore(directory: directory)
+            for (index, badSeconds) in [Double.nan, .infinity, -.infinity, 0, -15].enumerated() {
+                store.record(HistoryPoint(at: date(Double(index) * 15), seconds: badSeconds, latencyMs: 20, loss: 0, health: 100))
+            }
+            let valid = point(90)
+            store.record(valid)
+            let recorded = try store.points(in: range(0, 200), maxPoints: 10)
+            #expect(recorded == [valid])
+            store.flush()
+            #expect(directory.points.lines.count == 1)
+            let reloaded = try HistoryStore(directory: directory).points(in: range(0, 200), maxPoints: 10)
+            #expect(reloaded == [valid])
+        }
+    }
+
+    @Test func concurrentRecordFlushAndPointsQueriesDoNotRaceOnDecoder() throws {
+        try withDirectory { directory in
+            var config = HistoryStoreConfig()
+            // Frequent compactions reset `newest` and force `newestInFile` decoding on `queue`.
+            config.pointsMaxBytes = 20_000
+            let store = HistoryStore(directory: directory, config: config)
+            let total = 600
+            let lock = NSLock()
+            var problems: [String] = []
+            DispatchQueue.concurrentPerform(iterations: 6) { worker in
+                if worker == 0 {
+                    for index in 0..<total {
+                        store.record(point(Double(index) * 15))
+                        if index % 20 == 19 { store.flush() }
+                    }
+                    return
+                }
+                for round in 0..<40 {
+                    do {
+                        let found = try store.points(in: range(0, 20_000), maxPoints: .max)
+                        if !zip(found, found.dropFirst()).allSatisfy({ $1.at > $0.at }) {
+                            lock.lock(); problems.append("worker \(worker) round \(round) unsorted"); lock.unlock()
+                        }
+                    } catch {
+                        lock.lock(); problems.append("worker \(worker) round \(round): \(error)"); lock.unlock()
+                    }
+                }
+            }
+            #expect(problems.isEmpty)
+            store.flush()
+            let final = try store.points(in: range(0, 20_000), maxPoints: .max)
+            #expect(!final.isEmpty && final.last?.at == date(Double(total - 1) * 15))
+        }
+    }
 }
 
 @Suite struct StatsLogReaderTests {

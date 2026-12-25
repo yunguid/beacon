@@ -64,10 +64,10 @@ private func score(_ samples: [HealthSample]) -> Int {
 
 @Suite struct HealthScoreTests {
     @Test(arguments: [600.0, 650.0, 700.0])
-    func satelliteJitterConsumesDelayBudget(baseline: Double) {
+    func satelliteJitterConsumesDelayBudget(baseline: Double) throws {
         let steady = (0..<20).map { _ in cycle(baseline) }
         let varying = (0..<20).map { cycle(baseline + ($0 % 2 == 0 ? -50 : 50)) }
-        let report = try! #require(Health.evaluate(varying))
+        let report = try #require(Health.evaluate(varying))
         #expect(report.jitterMs == 100)
         #expect(report.latencyMs == baseline)
         #expect(report.score < score(steady))
@@ -98,9 +98,9 @@ private func score(_ samples: [HealthSample]) -> Int {
         #expect(r?.internetReachable == false)
     }
 
-    @Test func oneFailedWebsiteCycleOnAWorkingLinkIsNotAnOutage() {
+    @Test func oneFailedWebsiteCycleOnAWorkingLinkIsNotAnOutage() throws {
         let good = (0..<20).map { _ in cycle(15) }
-        let r = try! #require(Health.evaluate(good + [cycle(15, internetReachable: false)]))
+        let r = try #require(Health.evaluate(good + [cycle(15, internetReachable: false)]))
         #expect(r.score == 100)
         #expect(r.internetReachable)
         #expect(r.websitesFailing)
@@ -149,21 +149,21 @@ private func score(_ samples: [HealthSample]) -> Int {
         #expect(score(trace.map { cycle($0) }) == 100)
     }
 
-    @Test func twoPercentLossHasAMildPenalty() {
+    @Test func twoPercentLossHasAMildPenalty() throws {
         // Within the free delay budget, 2% loss incurs one point of excess loss.
         let samples = (0..<20).map { i in
             let ms: Double = i % 2 == 0 ? 125 : 160
             return cycle(ms, targets: [i < 2 ? .noReply : .wan(ms), .wan(ms), .wan(ms), .wan(ms), .wan(ms)])
         }
-        let r = try! #require(Health.evaluate(samples))
+        let r = try #require(Health.evaluate(samples))
         #expect(abs(r.loss - 0.02) < 1e-9)
         #expect(r.jitterMs == 35)
         #expect(r.score == 84)
     }
 
-    @Test func oscillatingLatencyIsBad() {
+    @Test func oscillatingLatencyIsBad() throws {
         let flapping = (0..<20).map { cycle($0 % 2 == 0 ? 100 : 500) }
-        let r = try! #require(Health.evaluate(flapping))
+        let r = try #require(Health.evaluate(flapping))
         #expect(r.jitterMs == 400)
         #expect(r.score < 45)
     }
@@ -182,9 +182,9 @@ private func score(_ samples: [HealthSample]) -> Int {
         #expect(score(samples) == 100)
     }
 
-    @Test func slowDriftIsNotJitter() {
+    @Test func slowDriftIsNotJitter() throws {
         let ramp = (0..<20).map { cycle(20 + Double($0) * 2) }
-        let r = try! #require(Health.evaluate(ramp))
+        let r = try #require(Health.evaluate(ramp))
         #expect(r.jitterMs == 2)
         #expect(r.score == 100)
     }
@@ -203,9 +203,9 @@ private func score(_ samples: [HealthSample]) -> Int {
         #expect(zip(scores, scores.dropFirst()).allSatisfy { $0 > $1 })
     }
 
-    @Test func fivePercentLossHalvesScore() {
+    @Test func fivePercentLossHalvesScore() throws {
         // 5 of 100 echoes lost across all hosts: four points past the 1% allowance.
-        let r = try! #require(Health.evaluate(spreadLoss(5)))
+        let r = try #require(Health.evaluate(spreadLoss(5)))
         #expect(abs(r.loss - 0.05) < 1e-9)
         #expect(r.score == 50)
     }
@@ -225,26 +225,26 @@ private func score(_ samples: [HealthSample]) -> Int {
         #expect(score(samples) == 100)
     }
 
-    @Test func lossOnEveryHostCountsInFull() {
-        let r = try! #require(Health.evaluate(spreadLoss(10)))
+    @Test func lossOnEveryHostCountsInFull() throws {
+        let r = try #require(Health.evaluate(spreadLoss(10)))
         #expect(abs(r.loss - 0.10) < 1e-9)
         // Even when one host is lossier than the rest, shared loss is never discarded.
         let mixed = (0..<20).map { i in
             cycle(20, targets: [i < 2 ? .noReply : .wan(20), i < 2 ? .noReply : .wan(20), i < 2 ? .noReply : .wan(20),
                                 i < 2 ? .noReply : .wan(20), i < 8 ? .noReply : .wan(20)])
         }
-        let m = try! #require(Health.evaluate(mixed))
+        let m = try #require(Health.evaluate(mixed))
         #expect(abs(m.loss - 0.10) < 1e-9)
     }
 
-    @Test func evenLossIsNotDiscardedOverFewCycles() {
+    @Test func evenLossIsNotDiscardedOverFewCycles() throws {
         // Right after calibration, 10% loss on every host: chance alone makes one host look worse.
         let samples = [
             cycle(20, targets: [.noReply, .wan(20), .wan(20), .wan(20), .noReply]),
             cycle(20, targets: [.wan(20), .wan(20), .noReply, .wan(20), .noReply]),
             cycle(20, targets: [.wan(20), .wan(20), .wan(20), .wan(20), .wan(20)]),
         ]
-        let r = try! #require(Health.evaluate(samples))
+        let r = try #require(Health.evaluate(samples))
         #expect(abs(r.loss - 4.0 / 15) < 1e-9)
     }
 
@@ -254,12 +254,12 @@ private func score(_ samples: [HealthSample]) -> Int {
         #expect(Health.binomialUpperTail(k: 6, n: 20, p: 1.0 / 82) < 0.001)
     }
 
-    @Test func unmeasuredProbesAreNotLoss() {
+    @Test func unmeasuredProbesAreNotLoss() throws {
         // Today's bug: helpers failing to launch read as 30% loss on a perfect link.
         let samples = (0..<20).map { i in
             cycle(9, targets: (0..<5).map { t in (i + t) % 3 == 0 ? .unmeasured : .wan(9) })
         }
-        let r = try! #require(Health.evaluate(samples))
+        let r = try #require(Health.evaluate(samples))
         #expect(r.loss == 0)
         #expect(r.score == 100)
     }
@@ -293,9 +293,9 @@ private func score(_ samples: [HealthSample]) -> Int {
         #expect(r?.jitterMs == nil)
     }
 
-    @Test func sourceSwitchIsNotJitter() {
+    @Test func sourceSwitchIsNotJitter() throws {
         let samples = [cycle(20), cycle(20), cycle(20), cycle(300, source: .http), cycle(300, source: .http)]
-        let r = try! #require(Health.evaluate(samples))
+        let r = try #require(Health.evaluate(samples))
         #expect(r.jitterMs == 0)
         #expect(r.latencyMs == 300)
     }
@@ -473,6 +473,35 @@ private func score(_ samples: [HealthSample]) -> Int {
         let shown = d.publish(now: 1)
         #expect(shown)
         #expect(d.shown?.score == 60)
+    }
+
+    @Test func websiteAndDNSFailureFlagsPublishImmediately() {
+        var d = HealthDisplay()
+        d.add(report(100)); _ = d.publish(now: 0)
+
+        var webFailing = report(100)
+        webFailing.websitesFailing = true
+        d.add(webFailing)
+        let shownWeb = d.publish(now: 1)
+        #expect(shownWeb)
+        #expect(d.shown?.websitesFailing == true)
+
+        d.add(report(100))
+        let clearedWeb = d.publish(now: 2)
+        #expect(clearedWeb)
+        #expect(d.shown?.websitesFailing == false)
+
+        var dnsFailing = report(100)
+        dnsFailing.dnsFailing = true
+        d.add(dnsFailing)
+        let shownDNS = d.publish(now: 3)
+        #expect(shownDNS)
+        #expect(d.shown?.dnsFailing == true)
+
+        d.add(report(100))
+        let clearedDNS = d.publish(now: 4)
+        #expect(clearedDNS)
+        #expect(d.shown?.dnsFailing == false)
     }
 }
 

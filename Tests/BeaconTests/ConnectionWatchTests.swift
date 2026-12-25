@@ -452,7 +452,7 @@ private let start: TimeInterval = 4 * minute
         let day = Day(network: .init(pings: .silent))
         day.play(until: start)
         #expect(day.events == [] && day.alertLog == [])
-        #expect(day.points(60..<start - 15).allSatisfy { $0.latencyMs == 60 && $0.loss == nil && $0.health == 100 })
+        #expect(day.points(60..<start - 15).allSatisfy { $0.latencyMs == 60 && $0.loss == 0 && $0.health == 100 })
         day.network = Day.dead
         day.play(until: start + 180)
         day.network = .init(pings: .silent)
@@ -748,5 +748,77 @@ private let start: TimeInterval = 4 * minute
         day.play(until: start + 270)
         #expect(day.hasOutages((day.round(from: start), day.answer(from: start + 60), .internet),
                                (day.round(from: start + 150), day.answer(from: start + 210), .internet)), "\(day.outages)")
+    }
+
+    @Test func speedTestStateClearsOnSleepWakeAndNetworkChange() throws {
+        let report = HealthReport(score: 100, loss: 0, jitterMs: 1, latencyMs: 20)
+        let t0 = Day.launch
+
+        var afterSleep = ConnectionWatch()
+        _ = afterSleep.networkChanged(to: Day.home, at: t0)
+        _ = afterSleep.update(identity: Day.home, internet: report, router: report, loginPage: false, allowed: [], at: t0)
+        afterSleep.speedTest(isRunning: true, at: t0.addingTimeInterval(1))
+        afterSleep.speedTest(isRunning: false, at: t0.addingTimeInterval(5))
+        #expect(afterSleep.ping("ipv4-0", .wan(20), started: t0.addingTimeInterval(6), at: t0.addingTimeInterval(6)).points.isEmpty)
+        _ = afterSleep.sleep()
+        afterSleep.wake()
+        _ = afterSleep.ping("ipv4-0", .wan(25), started: t0.addingTimeInterval(20), at: t0.addingTimeInterval(20))
+        let sleepPoint = try #require(afterSleep.finish().points.first)
+        #expect(sleepPoint.latencyMs == 25 && sleepPoint.loss == 0)
+
+        var afterWake = ConnectionWatch()
+        _ = afterWake.networkChanged(to: Day.home, at: t0)
+        afterWake.speedTest(isRunning: true, at: t0.addingTimeInterval(1))
+        afterWake.speedTest(isRunning: false, at: t0.addingTimeInterval(5))
+        afterWake.wake()
+        _ = afterWake.ping("ipv4-0", .wan(30), started: t0.addingTimeInterval(20), at: t0.addingTimeInterval(20))
+        let wakePoint = try #require(afterWake.finish().points.first)
+        #expect(wakePoint.latencyMs == 30 && wakePoint.loss == 0)
+
+        var afterChange = ConnectionWatch()
+        _ = afterChange.networkChanged(to: Day.home, at: t0)
+        afterChange.speedTest(isRunning: true, at: t0.addingTimeInterval(1))
+        afterChange.speedTest(isRunning: false, at: t0.addingTimeInterval(5))
+        _ = afterChange.networkChanged(to: Day.cable, at: t0.addingTimeInterval(6))
+        _ = afterChange.ping("ipv4-0", .wan(35), started: t0.addingTimeInterval(7), at: t0.addingTimeInterval(7))
+        let changePoint = try #require(afterChange.finish().points.first)
+        #expect(changePoint.latencyMs == 35 && changePoint.loss == 0)
+    }
+
+    @Test func httpsFallbackSuccessRecordsZeroLossAlongsideFailure() throws {
+        let t0 = Day.launch
+        var watch = ConnectionWatch()
+        _ = watch.networkChanged(to: Day.home, at: t0)
+        _ = watch.fallback(60, at: t0.addingTimeInterval(1))
+        _ = watch.fallback(nil, at: t0.addingTimeInterval(4))
+        _ = watch.fallback(60, at: t0.addingTimeInterval(7))
+        _ = watch.fallback(60, at: t0.addingTimeInterval(10))
+        let point = try #require(watch.finish().points.first)
+        #expect(point.latencyMs == 60)
+        #expect(abs((point.loss ?? -1) - 0.25) < 1e-9)
+    }
+
+    @Test func staleWiFiReadingDoesNotBlockOfflineOutage() throws {
+        let day = Day()
+        day.play(until: start)
+        day.radioIsSilent = true
+        day.play(for: 2 * minute)
+        day.loseLink()
+        day.play(for: 20)
+        let outage = try #require(day.outages.first)
+        #expect(day.outages.count == 1)
+        #expect(outage.location == .offline && outage.end == nil)
+        #expect(abs(outage.start - (start + 2 * minute)) < 0.001)
+    }
+
+    @Test func outageLogForgetClearsBackAt() {
+        var checks = OutageLog.Checks()
+        let t0 = Day.launch
+        checks.failed(at: t0)
+        checks.worked(at: t0.addingTimeInterval(5))
+        #expect(checks.backAt == t0.addingTimeInterval(5))
+        checks.forget(until: t0.addingTimeInterval(10))
+        #expect(checks.backAt == nil)
+        #expect(checks.failingSince == nil)
     }
 }

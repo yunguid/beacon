@@ -60,6 +60,10 @@ final class DiagLog: @unchecked Sendable {
                   archives: config.diagnosticArchives, config: config)
     }
 
+    deinit {
+        closeFile()
+    }
+
     var fileURL: URL { directory.appendingPathComponent("Beacon.log") }
 
     func archiveURL(_ n: Int) -> URL { directory.appendingPathComponent("Beacon.\(n).log") }
@@ -83,10 +87,11 @@ final class DiagLog: @unchecked Sendable {
     func log(_ level: Level, _ category: String, _ message: String, throttleKey: String? = nil, at now: Date = Date()) {
         var text = message
         if let key = throttleKey {
+            let monotonicNow = BandwidthClock.now()
             stateLock.lock()
             let last = throttled[key] ?? -.infinity
-            let allowed = now.timeIntervalSince1970 - last >= config.diagnosticThrottleInterval
-            if allowed { throttled[key] = now.timeIntervalSince1970 }
+            let allowed = monotonicNow - last >= config.diagnosticThrottleInterval
+            if allowed { throttled[key] = monotonicNow }
             stateLock.unlock()
             guard allowed else { Diagnostics.shared.count(.throttledLogLines); return }
             text += " (repeats suppressed for \(Int(config.diagnosticThrottleInterval))s)"
@@ -143,7 +148,7 @@ final class DiagLog: @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastOpenAttempt >= config.diagnosticOpenRetryInterval else { return false }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let d = Darwin.open(fileURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, mode_t(0o644))
+        let d = Darwin.open(fileURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, mode_t(0o600))
         guard d >= 0 else { lastOpenAttempt = now; return false }
         var st = stat()
         size = fstat(d, &st) == 0 ? UInt64(max(0, st.st_size)) : 0

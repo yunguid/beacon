@@ -56,4 +56,18 @@ import Testing
         #expect(window.routerLatencies == window.latencies)
         #expect(window.total == 130)
     }
+
+    @Test func routerReadingsRejectNonFiniteAndNegativeValues() {
+        var window = ProbeStatsWindow(at: 0)
+        window.recordRouter(.nan)
+        window.recordRouter(-1)
+        window.recordRouter(.infinity)
+        window.recordRouter(-.infinity)
+        window.recordRouter(1_000_000)
+        #expect(window.routerLatencies.isEmpty)
+        window.recordRouter(0)
+        window.recordRouter(4.5)
+        window.recordRouter(.nan)
+        #expect(window.routerLatencies == [0, 4.5])
+    }
 }

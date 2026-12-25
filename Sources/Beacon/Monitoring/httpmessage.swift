@@ -45,9 +45,12 @@ struct HTTPRequest {
 
     /// nil for anything that is not a plain `http` or `https` address.
     init?(_ url: String, headers: [String]) {
-        guard let parts = URLComponents(string: url), let host = parts.host, !host.isEmpty,
+        guard let parts = URLComponents(string: url), let rawHost = parts.host, !rawHost.isEmpty,
               let secure = ["https": true, "http": false][parts.scheme ?? ""],
               let port = UInt16(exactly: parts.port ?? Int(Self.standardPort(secure: secure))) else { return nil }
+        let host = rawHost.hasPrefix("[") && rawHost.hasSuffix("]")
+            ? String(rawHost.dropFirst().dropLast()) : rawHost
+        guard !host.isEmpty else { return nil }
         self.url = url; self.headers = headers; self.secure = secure; self.host = host; self.port = port
         let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
         target = path + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
@@ -55,8 +58,9 @@ struct HTTPRequest {
 
     /// The connection is never used again, and the server is told so.
     var text: String {
+        let formattedHost = host.contains(":") && !(host.hasPrefix("[") && host.hasSuffix("]")) ? "[\(host)]" : host
         var lines = ["\(HTTPMethod.get) \(target) HTTP/1.1"]
-        lines.append("Host: " + (port == Self.standardPort(secure: secure) ? host : "\(host):\(port)"))
+        lines.append("Host: " + (port == Self.standardPort(secure: secure) ? formattedHost : "\(formattedHost):\(port)"))
         lines += headers
         lines += ["Connection: close", "", ""]
         return lines.joined(separator: "\r\n")
@@ -388,6 +392,7 @@ struct HTTPFetch {
     static func canOpenSocket() -> Bool {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         close(fd)
         return true
     }

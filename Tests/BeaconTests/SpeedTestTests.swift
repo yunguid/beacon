@@ -390,11 +390,11 @@ private func fivePhases(_ direction: SpeedDirection, mbps: Double, rtt: TimeInte
         #expect(r.status == .ok)
     }
 
-    @Test func slowHighLatencyLinkIsMeasuredWithinTheDeadline() {
+    @Test func slowHighLatencyLinkIsMeasuredWithinTheDeadline() throws {
         let link = SimLink(mbps: 2, rtt: 0.08, latencyMs: 600)
         let t0 = Date()
         let r = SpeedTest.run(config: fastConfig(), makeTransport: { SimTransport(link) })
-        let down = try! #require(r.download?.mbps)
+        let down = try #require(r.download?.mbps)
         #expect(abs(down - 2) / 2 < 0.25, "download \(down)")
         #expect(Date().timeIntervalSince(t0) < 12)
     }
@@ -644,6 +644,70 @@ private func fivePhases(_ direction: SpeedDirection, mbps: Double, rtt: TimeInte
         #expect(r.idleLatencyMs == 12)
         #expect(r.download?.loadedLatencyMs == 80)
     }
+
+    @Test func idleLatencyCancelsBeforeAndDuringWarmup() {
+        final class BlockingLatencyTransport: SpeedTransport, @unchecked Sendable {
+            let gate = DispatchSemaphore(value: 0)
+            let started = DispatchSemaphore(value: 0)
+            func transfer(_ direction: SpeedDirection, size: Int, timeout: TimeInterval, onBytes: @escaping (Int) -> Void) throws {}
+            func probeLatency(timeout: TimeInterval) throws -> Double {
+                started.signal()
+                _ = gate.wait(timeout: .now() + timeout)
+                throw SpeedTestError.cancelled
+            }
+            func cancel() { gate.signal() }
+            func close() { cancel() }
+        }
+
+        let alreadyCancelled = SpeedTestControl()
+        alreadyCancelled.cancel()
+        var created = 0
+        #expect(SpeedTest.idleLatency(config: .standard, makeTransport: { created += 1; return BlockingLatencyTransport() },
+                                      control: alreadyCancelled) == nil)
+        #expect(created == 0)
+
+        let transport = BlockingLatencyTransport()
+        let control = SpeedTestControl()
+        DispatchQueue.global().async {
+            _ = transport.started.wait(timeout: .now() + 5)
+            control.cancel()
+        }
+        let started = BandwidthClock.now()
+        let result = SpeedTest.idleLatency(config: .standard, makeTransport: { transport }, control: control)
+        #expect(result == nil)
+        #expect(BandwidthClock.now() - started < 1.5)
+    }
+
+    @Test func loadedLatencyMonitorWakesImmediatelyOnPhaseStop() {
+        let link = SimLink(mbps: 10)
+        var c = fastConfig(budget: 40_000_000)
+        c.latencyTimeout = 3.0
+        c.latencyProbeInterval = 4.0
+        c.maxPhase = 0.3
+        c.minSteady = 5
+        let started = BandwidthClock.now()
+        let phase = SpeedTest.runPhase(.download, config: c, budget: ByteBudget(limit: 40_000_000), idleRTTms: 10,
+                                       makeTransport: { SimTransport(link) }, control: SpeedTestControl(),
+                                       isCurrentNetwork: { true }, progress: { _ in })
+        #expect(phase.error == nil)
+        #expect(BandwidthClock.now() - started < 2.0)
+    }
+
+    @Test func postBudgetHungTrailingUploadDrainsCleanlyWithoutStallFailure() {
+        // fastConfig has drainTimeout = 0.3s and stallTimeout = 0.8s, both shorter than
+        // ThroughputMeter.complete's 2s floor, so a hung trailing upload must drain cleanly.
+        let link = SimLink(mbps: 40)
+        var made = 0
+        let c = fastConfig(budget: 2_000_000)
+        let phase = SpeedTest.runPhase(.upload, config: c, budget: ByteBudget(limit: 2_000_000), idleRTTms: 10, makeTransport: {
+            made += 1
+            return SimTransport(link, hangsAfter: made == 3 ? 2 : .max)
+        }, control: SpeedTestControl(), isCurrentNetwork: { true }, progress: { _ in })
+        #expect(phase.error == nil)
+        #expect(phase.mbps != nil)
+        #expect(phase.bytes > 0)
+        #expect(phase.elapsed < 3.0)
+    }
 }
 
 // MARK: - URLSession transport
@@ -734,5 +798,15 @@ private final class SpeedProtocol: URLProtocol {
         let d = URLSessionSpeedTransport.randomData(4096)
         #expect(d.count == 4096)
         #expect(Set(d).count > 200)
+    }
+
+    @Test func randomUploadSlabSlicesVaryAndFallbackHandlesOversizedRequests() {
+        #expect(URLSessionSpeedTransport.randomData(0).isEmpty)
+        let slices = (0..<5).map { _ in URLSessionSpeedTransport.randomData(4096) }
+        #expect(slices.allSatisfy { $0.count == 4096 && Set($0).count > 200 })
+        #expect(Set(slices).count > 1)
+        let oversized = URLSessionSpeedTransport.randomData(URLSessionSpeedTransport.uploadSlabSize + 32)
+        #expect(oversized.count == URLSessionSpeedTransport.uploadSlabSize + 32)
+        #expect(Set(oversized.prefix(4096)).count > 200)
     }
 }

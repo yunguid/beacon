@@ -181,11 +181,11 @@ import Testing
     }
 
     @Test func learningTheNameOfTheSameLinkIsNotANetworkChange() {
-        let unnamed = Identity(iface: "en0", type: NetType.wifi, network: PortName.wifi, bssid: nil, router: "192.168.8.1",
+        let unnamed = Identity(iface: "en0", type: NetType.wifi, network: PortName.wifi, bssid: nil, router: "192.0.2.1",
                                rssi: nil, noise: nil, txRate: nil, channel: nil)
-        var named = unnamed; named.network = "wds"; named.bssid = "02:00:00:00:00:01"
-        var other = named; other.network = "cafe"; other.bssid = "00:11:22:33:44:55"
-        var elsewhere = unnamed; elsewhere.router = "10.0.0.1"
+        var named = unnamed; named.network = "Example Network"; named.bssid = "02:00:00:00:00:01"
+        var other = named; other.network = "Other Example"; other.bssid = "02:00:00:00:00:02"
+        var elsewhere = unnamed; elsewhere.router = "192.0.2.254"
         #expect(unnamed.sameNetwork(as: named))
         #expect(named.sameNetwork(as: unnamed))
         #expect(!named.sameNetwork(as: other))
@@ -221,6 +221,6 @@ import Testing
     @Test func redactedSSIDIsNotANetworkName() {
         #expect(isRedactedSSID("<redacted>"))
         #expect(isRedactedSSID(" "))
-        #expect(!isRedactedSSID("wds"))
+        #expect(!isRedactedSSID("Example Network"))
     }
 }

@@ -8,6 +8,7 @@ SWIFTC ?= swiftc
 SWIFT_JOBS ?= 4
 MACOS_SDK ?= $(shell xcrun --sdk macosx --show-sdk-path)
 SIGN_ID ?= -
+CODESIGN_TIMESTAMP ?= $(if $(filter Developer ID%,$(SIGN_ID)),--timestamp,)
 MIN_OS ?= 14.0
 ARCHS ?= arm64 x86_64
 NOTARY_PROFILE ?= beacon-notary
@@ -66,9 +67,13 @@ build/Beacon: $(ARCH_BINS) build/architectures scripts/run-if-stale.py FORCE
 build: build/Beacon
 
 check: build/Beacon
-	./build/Beacon --sample > /tmp/beacon_check.txt
-	cat /tmp/beacon_check.txt
-	tail -n 1 /tmp/beacon_check.txt | /usr/bin/env python3 -m json.tool > /dev/null
+	@set -e; \
+	dir=$${TMPDIR:-/tmp}; \
+	tmp=$$(mktemp "$${dir%/}/beacon-check.XXXXXX"); \
+	trap 'rm -f "$$tmp"' EXIT; \
+	./build/Beacon --sample > "$$tmp"; \
+	cat "$$tmp"; \
+	tail -n 1 "$$tmp" | /usr/bin/env python3 -m json.tool > /dev/null
 
 test-build:
 	python3 -B -m unittest discover -s scripts/tests -v
@@ -102,7 +107,7 @@ BUNDLE_SIGNATURE := Beacon.app/Contents/_CodeSignature/CodeResources
 
 build/sign-identity: FORCE
 	@mkdir -p build
-	@printf '%s\n' "$(SIGN_ID)" > $@.tmp
+	@printf '%s\n%s\n' "$(SIGN_ID)" "$(CODESIGN_TIMESTAMP)" > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
 $(BUNDLE_BINARY): build/Beacon scripts/run-if-stale.py FORCE
@@ -116,11 +121,12 @@ $(BUNDLE_ICON): $(ICON) scripts/run-if-stale.py FORCE
 
 # With the hardened runtime, macOS refuses Location without asking unless the entitlement is there.
 $(BUNDLE_SIGNATURE): $(BUNDLE_BINARY) $(BUNDLE_PLIST) $(BUNDLE_ICON) $(ENTITLEMENTS) build/sign-identity Makefile scripts/run-if-stale.py FORCE
-	@$(RUN_IF_STALE) sh -ec 'if [ "$(SIGN_ID)" = "-" ]; then \
-		codesign --force --entitlements $(ENTITLEMENTS) --sign - Beacon.app; \
+	@SIGN_ID="$(SIGN_ID)" CODESIGN_TIMESTAMP="$(CODESIGN_TIMESTAMP)" ENTITLEMENTS="$(ENTITLEMENTS)" \
+		$(RUN_IF_STALE) sh -ec 'if [ "$$SIGN_ID" = "-" ]; then \
+		codesign --force --entitlements "$$ENTITLEMENTS" --sign - Beacon.app; \
 	else \
-		codesign --force --options runtime --timestamp --entitlements $(ENTITLEMENTS) --sign "$(SIGN_ID)" Beacon.app; \
-	fi; touch $@'
+		codesign --force --options runtime $${CODESIGN_TIMESTAMP:+"$$CODESIGN_TIMESTAMP"} --entitlements "$$ENTITLEMENTS" --sign "$$SIGN_ID" Beacon.app; \
+	fi; touch "$$1"' _ $@
 
 app: $(BUNDLE_SIGNATURE)
 

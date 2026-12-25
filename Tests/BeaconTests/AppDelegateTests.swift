@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import UserNotifications
 @testable import Beacon
 
 /// The connections between the parts that only the app delegate makes. Nothing here is launched, so
@@ -202,5 +203,125 @@ import Testing
         app.updateRows()
         #expect(app.healthItem?.content.value == "0%")
         #expect(app.healthItem?.content.detail == "no network connection")
+    }
+
+    @Test func cancellingSpeedTestDisablesReclickUntilCompletion() {
+        let app = AppDelegate(), menu = app.makeMenu()
+        defer { withExtendedLifetime(menu) {} }
+        app.hasResolvedIdentity = true
+        let control = SpeedTestControl()
+        app.speedControl = control
+        app.speedTestRunning = true
+        app.updateRows()
+        #expect(app.canRunSpeedTest)
+        #expect(app.overview().speedCommand == "Cancel speed test")
+        #expect(app.overview().canRunSpeedTest)
+
+        app.runSpeedTest()
+        #expect(control.isCancelled)
+        #expect(app.speedTestCancelling)
+        #expect(!app.canRunSpeedTest)
+        #expect(app.speedActionTitle() == "Cancelling…")
+        #expect(app.overview().speedCommand == "Cancelling…")
+        #expect(!app.overview().canRunSpeedTest)
+        #expect(app.speedActionItem?.title == "Cancelling…")
+        #expect(app.speedActionItem?.isEnabled == false)
+        #expect(app.speedItem?.content.detail == "Cancelling…")
+
+        // Repeated clicks while cancelling stay disabled and do not restart a test.
+        app.runSpeedTest()
+        #expect(app.speedTestCancelling)
+        #expect(!app.canRunSpeedTest)
+    }
+
+    @Test func menuWillHighlightUpdatesKeepOpenItemHighlightState() throws {
+        _ = NSApplication.shared
+        let app = AppDelegate(), menu = app.makeMenu()
+        let speedItem = try #require(app.speedActionItem as? KeepOpenMenuItem)
+        app.hasResolvedIdentity = true
+        app.updateRows()
+        #expect(!speedItem.isMenuHighlighted)
+
+        app.menu(menu, willHighlight: speedItem)
+        #expect(speedItem.isMenuHighlighted)
+
+        let other = try #require(menu.items.first { $0 !== speedItem })
+        app.menu(menu, willHighlight: other)
+        #expect(!speedItem.isMenuHighlighted)
+
+        app.menu(menu, willHighlight: speedItem)
+        #expect(speedItem.isMenuHighlighted)
+        app.menu(menu, willHighlight: nil)
+        #expect(!speedItem.isMenuHighlighted)
+    }
+
+    @Test func mainMenuProvidesEditCommandsAppHideCommandsAndWindowsMenu() throws {
+        _ = NSApplication.shared
+        let previousWindowsMenu = NSApplication.shared.windowsMenu
+        defer { NSApplication.shared.windowsMenu = previousWindowsMenu }
+        let app = AppDelegate()
+        let bar = app.makeMainMenu()
+
+        let beaconMenu = try #require(bar.items.first { $0.title == "Beacon" }?.submenu)
+        let hideOthers = try #require(beaconMenu.items.first { $0.title == "Hide Others" })
+        #expect(hideOthers.action == #selector(NSApplication.hideOtherApplications(_:)))
+        #expect(hideOthers.keyEquivalent == "h")
+        #expect(hideOthers.keyEquivalentModifierMask == [.command, .option])
+        let showAll = try #require(beaconMenu.items.first { $0.title == "Show All" })
+        #expect(showAll.action == #selector(NSApplication.unhideAllApplications(_:)))
+
+        let editMenu = try #require(bar.items.first { $0.title == "Edit" }?.submenu)
+        let copy = try #require(editMenu.items.first { $0.title == "Copy" })
+        #expect(copy.action == #selector(NSText.copy(_:)))
+        #expect(copy.keyEquivalent == "c")
+        let selectAll = try #require(editMenu.items.first { $0.title == "Select All" })
+        #expect(selectAll.action == #selector(NSResponder.selectAll(_:)))
+        #expect(selectAll.keyEquivalent == "a")
+
+        let windowMenu = try #require(bar.items.first { $0.title == "Window" }?.submenu)
+        #expect(NSApplication.shared.windowsMenu === windowMenu)
+    }
+
+    @Test func visibleTitledWindowCheckRecognizesAboutStylePanelsAndIgnoresBorderlessWindows() {
+        _ = NSApplication.shared
+        func open(_ style: NSWindow.StyleMask) -> NSWindow {
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 100),
+                                  styleMask: style, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.orderFrontRegardless()
+            return window
+        }
+        let borderless = open(.borderless)
+        let aboutPanel = open([.titled, .closable])
+        defer { borderless.close(); aboutPanel.close() }
+        #expect(!AppDelegate.hasVisibleTitledWindow(in: [borderless]))
+        #expect(AppDelegate.hasVisibleTitledWindow(in: [borderless, aboutPanel]))
+        aboutPanel.close()
+        #expect(!AppDelegate.hasVisibleTitledWindow(in: [borderless, aboutPanel]))
+    }
+
+    @Test func terminationCancelsActiveSpeedTestAndClearsObservers() {
+        let app = AppDelegate()
+        let control = SpeedTestControl()
+        app.speedControl = control
+        app.speedTestRunning = true
+        app.observeSleepAndWake()
+        app.observeAppActivation()
+        #expect(!app.workspaceObservers.isEmpty)
+        #expect(!app.notificationObservers.isEmpty)
+
+        app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        #expect(control.isCancelled)
+        #expect(!app.speedTestRunning)
+        #expect(!app.speedTestCancelling)
+        #expect(app.speedControl == nil)
+        #expect(app.workspaceObservers.isEmpty)
+        #expect(app.notificationObservers.isEmpty)
+        #expect(!app.isRunning)
+    }
+
+    @Test func notifierOmitsSoundUnlessAlertRequestsIt() {
+        #expect(Notifier.presentationOptions(hasSound: false) == [.banner, .list])
+        #expect(Notifier.presentationOptions(hasSound: true) == [.banner, .list, .sound])
     }
 }

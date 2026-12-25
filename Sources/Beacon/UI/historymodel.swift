@@ -255,7 +255,8 @@ struct HistoryModel: Equatable, Sendable {
 
     /// Place on the time axis, from 0 at the left edge to 1 at the right edge.
     func position(of time: Date) -> Double {
-        time.timeIntervalSince(interval.start) / interval.duration
+        guard interval.duration > 0 else { return 0 }
+        return time.timeIntervalSince(interval.start) / interval.duration
     }
 
     /// `position` is the pointer's place on the time axis. A gap has no value to show, so none is
@@ -563,8 +564,9 @@ private extension HistoryModel {
             .sorted { $0.0 < $1.0 }
         var rest = latencies.reduce(0) { $0 + $1.1 } / 2
         let middle = latencies.first { rest -= $0.1; return rest <= 0 }
+        let measuredShare = measurable > 0 ? min(1, measured.seconds / measurable) : 0
         return Summary(
-            measured: measured.seconds, measuredShare: min(1, measured.seconds / measurable), offline: offline,
+            measured: measured.seconds, measuredShare: measuredShare, offline: offline,
             outages: outages, roams: events.filter { if case .roam = $0 { return true } else { return false } }.count,
             medianLatencyMs: middle?.0,
             weakestSignal: buckets.compactMap { Kind.signal.reading($0.point)?.low }.min())
@@ -647,7 +649,9 @@ struct HistoryLayout: Equatable, Sendable {
 
     /// The pointer's place on the time axis, from 0 to 1. nil when it is beside the charts.
     func place(ofX x: Double, inWidth width: Double) -> Double? {
-        let place = (x - numbers - gap) / (width - numbers - names - 2 * gap)
+        let plotWidth = width - numbers - names - 2 * gap
+        guard plotWidth > 0 else { return nil }
+        let place = (x - numbers - gap) / plotWidth
         return (0...1).contains(place) ? place : nil
     }
 

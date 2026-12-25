@@ -242,7 +242,8 @@ private struct HistoryChart: View {
             HStack(spacing: HistoryStyle.layout.gap) {
                 HistoryLabels(items: numbers, alignment: .trailing)
                     .frame(width: HistoryStyle.layout.numbers)
-                HistoryPlot(model: model, metric: metric, height: height)
+                HistoryPlot(interval: model.interval, ticks: model.ticks, shades: model.shades,
+                            markers: model.markers, metric: metric, height: height)
                     .equatable()
                     .overlay { note }
                     .overlay(alignment: .leading) { rule }
@@ -350,9 +351,13 @@ private struct HistoryTimes: View {
 }
 
 /// The marks of one chart, from the back to the front. Equatable, so that SwiftUI draws it again
-/// only for new values.
+/// only for new values. Stores only the chart's own slice of the model, so hover moves and
+/// overview updates do not deep-compare unrelated state.
 private struct HistoryPlot: View, Equatable {
-    let model: HistoryModel
+    let interval: DateInterval
+    let ticks: [HistoryModel.Tick]
+    let shades: [DateInterval]
+    let markers: [HistoryModel.Marker]
     let metric: HistoryModel.Metric
     let height: CGFloat
 
@@ -361,11 +366,11 @@ private struct HistoryPlot: View, Equatable {
             grid
             outages
             limits
-            markers
+            eventMarkers
             band
             lines
         }
-        .chartXScale(domain: model.interval.start...model.interval.end, range: .plotDimension)
+        .chartXScale(domain: interval.start...interval.end, range: .plotDimension)
         .chartYScale(domain: metric.domain, range: .plotDimension)
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
@@ -379,7 +384,7 @@ private struct HistoryPlot: View, Equatable {
                 .lineStyle(StrokeStyle(lineWidth: 1))
                 .accessibilityHidden(true)
         }
-        ForEach(model.ticks) { tick in
+        ForEach(ticks) { tick in
             RuleMark(x: .value("Grid", tick.at))
                 .foregroundStyle(HistoryStyle.grid)
                 .lineStyle(StrokeStyle(lineWidth: 1))
@@ -391,7 +396,7 @@ private struct HistoryPlot: View, Equatable {
     private var outages: some ChartContent {
         let low = metric.domain.lowerBound, high = metric.domain.upperBound
         let bar = high - (high - low) * Double(HistoryStyle.outageBar / height)
-        ForEach(model.shades, id: \.start) { shade in
+        ForEach(shades, id: \.start) { shade in
             RectangleMark(xStart: .value("Start", shade.start), xEnd: .value("End", shade.end),
                           yStart: .value("Low", low), yEnd: .value("High", high))
                 .foregroundStyle(HistoryStyle.outageShade)
@@ -412,8 +417,8 @@ private struct HistoryPlot: View, Equatable {
         }
     }
 
-    private var markers: some ChartContent {
-        ForEach(model.markers) { marker in
+    private var eventMarkers: some ChartContent {
+        ForEach(markers) { marker in
             RuleMark(x: .value("Time", marker.at))
                 .foregroundStyle(HistoryStyle.rule)
                 .lineStyle(marker.kind == .roam ? HistoryStyle.roam : HistoryStyle.networkChange)
@@ -513,7 +518,7 @@ private struct HistoryEventRow: View {
 
 // MARK: - Window
 
-/// Beacon has no main menu that would turn Command-W into a close.
+/// Safety net for Command-W when Beacon runs as an accessory app or without a main menu.
 private final class HistoryWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) { return true }

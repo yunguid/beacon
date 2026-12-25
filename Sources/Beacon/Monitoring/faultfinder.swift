@@ -358,7 +358,7 @@ struct DiagnosisTracker {
         func new(_ loss: Double, _ before: Double?) -> Double { loss - (before ?? 0) * exp2(-elapsed / Health.recencyHalfLife) }
         let lost = new(internet.loss, last?.input.internet?.loss)
         if !internet.isDown {
-            newLoss += lost
+            newLoss = max(0, newLoss + lost)
             // Loss that has ended says nothing about the next one. So a lost packet now and then never adds up.
             if min(internet.loss, newLoss) >= config.loss * config.endShare { lastLossy = now }
             if now.timeIntervalSince(lastLossy) >= config.holdFor { balance = 0; lossSide = nil; return }

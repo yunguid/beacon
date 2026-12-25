@@ -99,7 +99,7 @@ struct ConnectionWatch {
         if let ms {
             answered.insert(target)
             outages.connection.worked(at: date)
-            return measured(latencyMs: ms, at: date)
+            return measured(latencyMs: ms, loss: 0, at: date)
         }
         guard answered.contains(target) else { return Output() }
         outages.connection.failed(at: date)
@@ -127,7 +127,8 @@ struct ConnectionWatch {
         isOffline = identity.type == NetType.offline
         guard testStarted == nil else { return measured(at: date) }
         let watched = date.addingTimeInterval(-tested)
-        var reading = wifi?.ifRecent(at: date)
+        let recentWiFi = wifi?.ifRecent(at: date)
+        var reading = recentWiFi
         reading?.at.addTimeInterval(-tested)
         let found = tracker.update(DiagnosisInput(identity: identity, wifi: reading, router: router,
                                                   internet: internet, loginPage: loginPage), at: watched)
@@ -145,7 +146,7 @@ struct ConnectionWatch {
         if !isOffline { network = identity }
         let works = policy.internetWorks
         let events = outages.update(works: works, isOffline: isOffline, location: found.location,
-                                    radioReadAt: wifi?.at, isNoticed: policy.hasNoticedOutage, at: date)
+                                    radioReadAt: recentWiFi?.at, isNoticed: policy.hasNoticedOutage, at: date)
         var output: Output
         if !isOffline {
             output = measured(health: works == false ? 0 : internet.map { Double($0.score) }, at: date)
@@ -168,6 +169,8 @@ struct ConnectionWatch {
 
     /// The link was lost, came back or belongs to another network now.
     mutating func networkChanged(to identity: Identity, at date: Date) -> Output {
+        testStarted = nil
+        testIsOver = false
         answered = []
         lastReply = nil
         policy.settle(after: .networkChange)
@@ -212,6 +215,8 @@ struct ConnectionWatch {
 
     /// The last call before sleep.
     mutating func sleep() -> Output {
+        testStarted = nil
+        testIsOver = false
         policy.settle(after: .sleep)
         return finish()
     }
@@ -220,6 +225,8 @@ struct ConnectionWatch {
     /// gets the network from before the sleep. It may be gone, and only a report shows that it is
     /// there. With an old report each wake would count as a lost connection.
     mutating func wake() {
+        testStarted = nil
+        testIsOver = false
         policy.settle(after: .wake)
         answered = []
         lastReply = nil
@@ -265,6 +272,7 @@ struct OutageLog {
         mutating func forget(until date: Date) {
             failingSince = lastFailure.flatMap { $0 > date ? $0 : nil }
             lastSuccess = max(lastSuccess ?? date, date)
+            backAt = nil
         }
     }
 
@@ -294,6 +302,7 @@ struct OutageLog {
     mutating func websiteLoaded(at date: Date) {
         wasOnline = true
         websites.worked(at: date)
+        if let start, let back = connection.backAt, back >= start { return }
         connection.forget(until: date)
     }
 

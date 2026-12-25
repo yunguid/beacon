@@ -135,12 +135,25 @@ final class URLSessionSpeedTransport: NSObject, SpeedTransport, URLSessionDataDe
         return pending?.task === task ? pending : nil
     }
 
-    static func randomData(_ count: Int) -> Data {
+    /// Shared incompressible random slab sliced at random offsets per upload request so large
+    /// upload waves avoid repeated heap allocations and CSPRNG work inside measured timings.
+    static let uploadSlabSize = 9_000_000
+    private static let uploadSlab: Data = makeRandomData(uploadSlabSize)
+
+    private static func makeRandomData(_ count: Int) -> Data {
         var d = Data(count: count)
         d.withUnsafeMutableBytes { buf in
             if let base = buf.baseAddress { arc4random_buf(base, buf.count) }
         }
         return d
+    }
+
+    static func randomData(_ count: Int) -> Data {
+        guard count > 0 else { return Data() }
+        guard count <= uploadSlabSize else { return makeRandomData(count) }
+        let maxOffset = uploadSlabSize - count
+        let offset = maxOffset > 0 ? Int.random(in: 0...maxOffset) : 0
+        return uploadSlab[offset..<(offset + count)]
     }
 
     /// Server processing time from `Server-Timing` (cfRequestDuration, else cfSpeedWorker), in ms.

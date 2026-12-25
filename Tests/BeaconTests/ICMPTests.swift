@@ -65,6 +65,50 @@ private func reply(id: UInt16, seq: UInt16, payload: [UInt8]) -> [UInt8] {
         #expect(resolveIPv4("nonexistent.invalid") == nil)
         #expect(resolveIPv4("::1") == nil)
     }
+
+    @Test func timestampRejectsTruncatedAndOversizedAncillaryBuffers() throws {
+        let headerSize = MemoryLayout<cmsghdr>.size
+        let tvSize = MemoryLayout<timeval>.size
+        var header = cmsghdr()
+        header.cmsg_len = socklen_t(headerSize + tvSize)
+        header.cmsg_level = SOL_SOCKET
+        header.cmsg_type = SCM_TIMESTAMP
+        var expected = timeval(tv_sec: 1_700_000_000, tv_usec: 123_456)
+        var control = withUnsafeBytes(of: &header) { Array($0) }
+        control += withUnsafeBytes(of: &expected) { Array($0) }
+
+        let parsed = try #require(ICMPPinger.timestamp(control: control, length: control.count))
+        #expect(parsed.tv_sec == expected.tv_sec)
+        #expect(parsed.tv_usec == expected.tv_usec)
+
+        // Padded scratch buffer with truncated msg_controllen must not read past length.
+        let padded = control + [UInt8](repeating: 0xAA, count: 256 - control.count)
+        #expect(ICMPPinger.timestamp(control: padded, length: control.count - 1) == nil)
+        #expect(ICMPPinger.timestamp(control: padded, length: headerSize) == nil)
+        #expect(ICMPPinger.timestamp(control: padded, length: 0) == nil)
+        #expect(ICMPPinger.timestamp(control: padded, length: -1) == nil)
+        #expect(ICMPPinger.timestamp(control: [], length: 0) == nil)
+
+        // A header whose cmsg_len is shorter than cmsghdr + timeval must be rejected.
+        var shortHeader = header
+        shortHeader.cmsg_len = socklen_t(headerSize + tvSize - 4)
+        var shortControl = withUnsafeBytes(of: &shortHeader) { Array($0) }
+        shortControl += withUnsafeBytes(of: &expected) { Array($0) }
+        #expect(ICMPPinger.timestamp(control: shortControl, length: shortControl.count) == nil)
+
+        // A valid SCM_TIMESTAMP following another ancillary header is still parsed.
+        var otherHeader = cmsghdr()
+        otherHeader.cmsg_len = socklen_t(headerSize + MemoryLayout<Int32>.size)
+        otherHeader.cmsg_level = IPPROTO_IPV6
+        otherHeader.cmsg_type = IPv6Pinger.hopLimitControlType
+        var hop: Int32 = 64
+        var chained = withUnsafeBytes(of: &otherHeader) { Array($0) }
+        chained += withUnsafeBytes(of: &hop) { Array($0) }
+        chained += control
+        let second = try #require(ICMPPinger.timestamp(control: chained, length: chained.count))
+        #expect(second.tv_sec == expected.tv_sec)
+        #expect(second.tv_usec == expected.tv_usec)
+    }
 }
 
 @Suite(.serialized) struct ICMPPingerTests {

@@ -86,6 +86,14 @@ extension AppDelegate: NSMenuDelegate {
         updateLevel()
     }
 
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for menuItem in menu.items {
+            if let keepOpen = menuItem as? KeepOpenMenuItem {
+                keepOpen.setMenuHighlighted(menuItem === item)
+            }
+        }
+    }
+
     // MARK: - Rows
 
     /// Rows change only while they can be seen, in the menu or in the window.

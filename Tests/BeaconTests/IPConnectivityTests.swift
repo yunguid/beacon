@@ -403,6 +403,52 @@ import Testing
         _ = Latency.hasIPv6Route()
     }
 
+    @Test func unmeasuredIPv4WithNoIPv6RouteDoesNotProduceFalseOutage() throws {
+        var checks = IPWebsiteChecks()
+        for site in Latency.InternetSite.allCases {
+            checks.record(.init(outcome: .unmeasured("this Mac stalled"), seconds: 0), site: site, family: .ipv4)
+            checks.record(Latency.checkInternet(site, family: .ipv6, hasIPv6Route: { false }), site: site, family: .ipv6)
+        }
+        #expect(checks.status(for: .ipv4) == .unknown)
+        #expect(checks.status(for: .ipv6) == .unreachable)
+        #expect(checks.combined.isEmpty)
+
+        // ConnectionFault ENETUNREACH on IPv6 maps to noIPv6RouteReason and stays excluded from combined.
+        var faultChecks = IPWebsiteChecks()
+        let noRouteReply = HTTPReply(ending: ConnectionFault.posix(ENETUNREACH).ending(connecting: .ipv6), status: nil)
+        faultChecks.record(Latency.judge(noRouteReply, from: .google, seconds: 0), site: .google, family: .ipv6)
+        #expect(faultChecks.combined.isEmpty)
+
+        var uncalibrated = LiveHealthTracker()
+        uncalibrated.recordIPWeb(checks, at: 1)
+        uncalibrated.recordIPWeb(checks, at: 4)
+        #expect(uncalibrated.report(now: 4) == nil)
+
+        var health = calibrated()
+        health.recordIPWeb(checks, at: 7)
+        health.recordIPWeb(checks, at: 10)
+        let healthy = try #require(health.report(now: 10))
+        #expect(healthy.score == 100)
+        #expect(healthy.internetReachable)
+        #expect(!healthy.websitesFailing)
+        #expect(!healthy.ipv4Unavailable)
+
+        // A genuine IPv4 failure on the same IPv4-only network still confirms an outage.
+        var ipv4Down = IPWebsiteChecks()
+        for site in Latency.InternetSite.allCases {
+            ipv4Down.record(.init(outcome: .failed("timed out"), seconds: 8), site: site, family: .ipv4)
+            ipv4Down.record(Latency.checkInternet(site, family: .ipv6, hasIPv6Route: { false }), site: site, family: .ipv6)
+        }
+        #expect(ipv4Down.combined.count == Latency.InternetSite.allCases.count)
+        #expect(ipv4Down.combined.values.allSatisfy { !$0 })
+        health.recordIPWeb(ipv4Down, at: 13)
+        health.recordIPWeb(ipv4Down, at: 16)
+        let outage = try #require(health.report(now: 16))
+        #expect(outage.score == 0)
+        #expect(!outage.internetReachable)
+        #expect(outage.ipv4Unavailable)
+    }
+
     @Test func pingTargetsUseOneAddressPerOperator() {
         #expect(Latency.icmpTargets.count == 5)
         #expect(Set(Latency.icmpTargets).count == 5)

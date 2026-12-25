@@ -11,8 +11,8 @@ Beacon keeps its records in files on your Mac. None of them is sent anywhere.
 
 **Diagnostics → Open stats file** and **Diagnostics → Open diagnostic log** show the first and the last one in Finder. The window reads the other two.
 
-- The `.jsonl` files have one JSON object in each line, and only your user account can read them. When a write would exceed the limit, the oldest lines are dropped to keep the newest 90%.
-- All files can contain network names and the identifiers of access points. Remove these before you share a file.
+- The `.jsonl` files have one JSON object in each line. When a write would exceed the limit, the oldest lines are dropped to keep the newest 90%.
+- Beacon creates all log files, including `stats.jsonl` and `Beacon.log`, with mode `0o600` so only your user account can read them. All files can contain network names and the identifiers of access points. Remove these before you share a file.
 - To delete the records, quit Beacon first and then delete the files.
 
 ## Stats file
@@ -134,7 +134,7 @@ If Beacon shows something unexpected, `Beacon.log` has the details. It is plain 
 - each speed test, with connections, data used, timing and errors of both directions
 - a [`heartbeat`](#heartbeat) every 5 minutes
 
-The log rotates at 10 MB and keeps two older files (`Beacon.1.log` and `Beacon.2.log`), so it takes about 30 MB. The summaries alone take a little over 1 MB a day. On a steady network that is about three weeks of history. Each change adds a minute or two of full detail.
+The log rotates at 10 MB and keeps two older files (`Beacon.1.log` and `Beacon.2.log`), so it takes about 30 MB. Beacon creates `Beacon.log` with mode `0o600` to match `stats.jsonl`. The summaries alone take a little over 1 MB a day. On a steady network that is about three weeks of history. Each change adds a minute or two of full detail.
 
 Warnings and errors also go to the unified log of macOS:
 
@@ -160,7 +160,7 @@ log show --last 1d --predicate 'subsystem == "io.github.yunguid.beacon"'
 ### Heartbeat
 
 ```text
-uptime=8.25h fds=24 threads=9 footprint=31.2MB last_probe=2s ago cpu=61.3s(0.21%) helpers_cpu=18.7s(0.06%) … level=normal menu_bar=[x=1212 width=37 visible]
+uptime=8.25h fds=24 threads=9 footprint=31.2MB last_probe=2s ago cpu=61.3s(0.21%) helpers_cpu=18.7s(0.06%) … network=Example Network type=wifi level=normal menu_bar=[x=1212 width=37 visible]
 ```
 
 | Field | Meaning |
@@ -171,6 +171,7 @@ uptime=8.25h fds=24 threads=9 footprint=31.2MB last_probe=2s ago cpu=61.3s(0.21%
 | `launch_failures`, `proc_timeouts` | Helpers that did not start or took too long |
 | `wan_results`, `discarded_cycles` | Ping results, and results that were dropped because they belonged to an earlier network or a speed test |
 | `suppressed_log_lines` | Repeated warnings that were left out |
+| `network`, `type` | Current network name (or `-` when unknown) and connection kind (`wifi`, `ethernet`, `tether`, `vpn` or `offline`) |
 | `level` | The [activity level](HOW-IT-WORKS.md#activity-levels): `menuOpen`, `trouble`, `normal` or `onBattery` |
 | `menu_bar` | Place and width of the menu bar item on the screen in points, and whether it can be seen, such as `[x=1212 width=37 visible]`. macOS hides an item that has no room. It also counts as hidden while the menu bar hides itself, as behind an app in full screen. The first heartbeat says `not known yet`, because macOS needs a moment to place the item. |
 

@@ -23,6 +23,7 @@ enum IPv6Pinger {
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var on: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_TIMESTAMP, &on, socklen_t(MemoryLayout<Int32>.size))
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         _ = setsockopt(fd, IPPROTO_IPV6, receiveHopLimitOption, &on, socklen_t(MemoryLayout<Int32>.size))
         guard connect(fd, address.pointee.ai_addr, address.pointee.ai_addrlen) == 0 else {
             return sendFailure(errno)
@@ -34,6 +35,8 @@ enum IPv6Pinger {
         let start = BandwidthClock.now()
         guard send(fd, packet, packet.count, 0) == packet.count else { return sendFailure(errno) }
         let deadline = start + Double(timeoutMs) / 1000
+        var buffer = [UInt8](repeating: 0, count: 2048)
+        var control = [UInt8](repeating: 0, count: 256)
         while true {
             let remaining = deadline - BandwidthClock.now()
             guard remaining > 0 else { return .lost }
@@ -44,8 +47,6 @@ enum IPv6Pinger {
                 if errno == EINTR { continue }
                 return .unmeasured("IPv6 poll failed")
             }
-            var buffer = [UInt8](repeating: 0, count: 2048)
-            var control = [UInt8](repeating: 0, count: 256)
             var iov = iovec()
             var msg = msghdr()
             let n = buffer.withUnsafeMutableBytes { buf in
@@ -62,6 +63,7 @@ enum IPv6Pinger {
                 if [EINTR, EAGAIN, EWOULDBLOCK].contains(errno) { continue }
                 return sendFailure(errno)
             }
+            if n == 0 { return .unmeasured("IPv6 socket closed") }
             guard matchesReply(Array(buffer.prefix(n)), request: packet) else { continue }
             let mono = (BandwidthClock.now() - start) * 1000
             var ms = mono
@@ -70,8 +72,9 @@ enum IPv6Pinger {
                     + Double(Int(stamp.tv_usec) - Int(wall.tv_usec)) / 1000
                 if kernel >= 0, kernel <= mono + 5 { ms = kernel }
             }
+            guard let validMs = finiteNonNeg(ms) else { return .unmeasured("bad RTT") }
             let hops = hopLimit(control: control, length: Int(msg.msg_controllen)).map(Latency.inferredHops)
-            return .reply(Latency.EchoReply(ms: ms, hops: hops))
+            return .reply(Latency.EchoReply(ms: validMs, hops: hops))
         }
     }
 

@@ -18,9 +18,12 @@ extension AppDelegate {
         // At the pointer, because the item in the menu bar may have no place on the screen.
         window.openMenu = { [weak self] in self?.menu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
         historyWindow = window
-        NSApp.mainMenu = makeMainMenu()
+        NSApplication.shared.mainMenu = makeMainMenu()
         updateDock(windowIsOpen: false)
-        NotificationCenter.default.addObserver(self, selector: #selector(aWindowCloses), name: NSWindow.willCloseNotification, object: nil)
+        if !observesWindowClose {
+            NotificationCenter.default.addObserver(self, selector: #selector(aWindowCloses), name: NSWindow.willCloseNotification, object: nil)
+            observesWindowClose = true
+        }
     }
 
     /// Without the attribute only the methods of the delegate protocols belong to the main actor.
@@ -48,32 +51,37 @@ extension AppDelegate {
         return !atLogin && !arguments.contains(LaunchOption.noWindow)
     }
 
+    @MainActor static func hasVisibleTitledWindow(in windows: [NSWindow]) -> Bool {
+        windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+    }
+
     @MainActor @objc func toggleDock(_ sender: NSMenuItem) {
         showInDock.toggle()
         sender.state = showInDock ? .on : .off
-        updateDock(windowIsOpen: historyWindow?.window != nil)
+        updateDock(windowIsOpen: Self.hasVisibleTitledWindow(in: NSApplication.shared.windows))
     }
 
     /// An app with an open window is always in the Dock, so that the window can be found again.
     @MainActor func updateDock(windowIsOpen: Bool) {
         let policy: NSApplication.ActivationPolicy = showInDock || windowIsOpen ? .regular : .accessory
-        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        let app = NSApplication.shared
+        if app.activationPolicy() != policy { app.setActivationPolicy(policy) }
     }
 
     /// For the window and for the About panel, which belongs to AppKit.
     @MainActor @objc private func aWindowCloses(_ notification: Notification) {
         let closed = notification.object as? NSWindow
         // The window counts as visible until the close is done.
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
             let app = NSApplication.shared
             guard HistoryWindowController.isLeftWithoutAWindow(after: closed, windows: app.windows) else { return }
             if app.isActive { app.hide(nil) }
-            self.updateDock(windowIsOpen: false)
+            self?.updateDock(windowIsOpen: false)
         }
     }
 
     /// The menus at the left of the menu bar while Beacon is the active app.
-    @MainActor private func makeMainMenu() -> NSMenu {
+    @MainActor func makeMainMenu() -> NSMenu {
         let bar = NSMenu()
         func add(_ title: String) -> NSMenu {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: ""), menu = NSMenu(title: title)
@@ -85,11 +93,19 @@ extension AppDelegate {
         beacon.addItem(withTitle: "About Beacon", action: #selector(showAbout), keyEquivalent: "").target = self
         beacon.addItem(.separator())
         beacon.addItem(withTitle: "Hide Beacon", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = beacon.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        beacon.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        beacon.addItem(.separator())
         beacon.addItem(withTitle: "Quit Beacon", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let edit = add("Edit")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
         let window = add("Window")
         window.addItem(withTitle: "Show Beacon", action: #selector(showHistory), keyEquivalent: "0").target = self
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        NSApplication.shared.windowsMenu = window
         return bar
     }
 }

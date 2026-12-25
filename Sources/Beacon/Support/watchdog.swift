@@ -53,13 +53,20 @@ final class Watchdog: @unchecked Sendable {
 
     init(limits: Limits = Configuration.reliability) { self.limits = limits }
 
+    deinit {
+        timer?.cancel()
+    }
+
     func start() {
+        lock.lock()
+        timer?.cancel()
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + limits.watchdogInterval, repeating: limits.watchdogInterval,
                    leeway: .milliseconds(Int(limits.watchdogLeeway * 1000)))
         t.setEventHandler { [weak self] in self?.tick() }
         t.resume()
         timer = t
+        lock.unlock()
     }
 
     /// Reasons to relaunch, empty when healthy. Pure, for tests.

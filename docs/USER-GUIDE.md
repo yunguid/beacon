@@ -34,7 +34,7 @@ To make room, quit another app that has an icon there. macOS hides the icons at 
 
 ### Numbers instead of the icon
 
-**Options → Latency and health** shows both as numbers, for example `9ms │ 100%`. **Options → Latency, health and throughput** adds the download and upload rate. Numbers need more than twice the room of the icon.
+By default, Beacon uses **Options → Icon only**. **Options → Latency and health** shows both as numbers, for example `9ms │ 100%`. **Options → Latency, health and throughput** adds the download and upload rate. Numbers need more than twice the room of the icon.
 
 | Latency | Meaning |
 | --- | --- |

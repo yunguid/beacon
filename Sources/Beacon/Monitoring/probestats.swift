@@ -36,6 +36,7 @@ struct ProbeStatsWindow {
     }
 
     mutating func recordRouter(_ ms: Double) {
+        guard let ms = finiteNonNeg(ms) else { return }
         routerLatencies.append(ms)
         if routerLatencies.count > Self.maxReadings { routerLatencies.removeFirst() }
     }
